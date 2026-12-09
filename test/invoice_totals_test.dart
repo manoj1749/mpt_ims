@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpt_ims/models/store_inward.dart';
-import 'package:mpt_ims/pages/accounts/invoice_receipt_page.dart';
+import 'package:mpt_ims/stores/data/models/store_inward.dart';
+import 'package:mpt_ims/accounts/presentation/pages/invoice_receipt_page.dart';
 
 StoreInward _grn(List<(double, String)> qtyRate) => StoreInward(
       grnNo: 'GR1',

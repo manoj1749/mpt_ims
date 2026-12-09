@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpt_ims/provider/base_provider.dart';
+import 'package:mpt_ims/core/state/base_provider.dart';
 
 void main() {
   test('mergeChangesById replaces, appends, removes and keeps untouched items',

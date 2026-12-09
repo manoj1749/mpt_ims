@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpt_ims/pages/planning/add_bill_of_preparation_page.dart';
+import 'package:mpt_ims/planning/presentation/pages/add_bill_of_preparation_page.dart';
 
 void main() {
   test('board sheet layout becomes one row per material × CKT type', () {

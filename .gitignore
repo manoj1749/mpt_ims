@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 /macos/build
+
+# Build output accidentally copied to the repo root
+/*.exe
+/*.dll

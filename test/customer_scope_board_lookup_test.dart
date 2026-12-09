@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpt_ims/models/sale_order.dart';
-import 'package:mpt_ims/models/store_inward.dart';
-import 'package:mpt_ims/provider/customer_scope_stock_maintenance_provider.dart';
+import 'package:mpt_ims/sales/data/models/sale_order.dart';
+import 'package:mpt_ims/stores/data/models/store_inward.dart';
+import 'package:mpt_ims/stocks/presentation/state/customer_scope_stock_maintenance_provider.dart';
 
 void main() {
   test('matches the BOP job number before a sale-order board number', () {

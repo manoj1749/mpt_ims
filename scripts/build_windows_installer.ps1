@@ -4,7 +4,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$companyConfigPath = Join-Path $repoRoot 'lib\utils\company_config.dart'
+$companyConfigPath = Join-Path $repoRoot 'lib\core\utils\company_config.dart'
 $releaseDir = Join-Path $repoRoot 'build\windows\x64\runner\Release'
 $installerDir = Join-Path $repoRoot 'build\installer'
 $stagingDir = Join-Path $installerDir 'app'

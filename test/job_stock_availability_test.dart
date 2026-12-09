@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mpt_ims/models/stock_maintenance.dart';
-import 'package:mpt_ims/utils/job_stock_availability.dart';
+import 'package:mpt_ims/stocks/data/models/stock_maintenance.dart';
+import 'package:mpt_ims/stocks/data/job_stock_availability.dart';
 
 void main() {
   test('groups available stock by trimmed board number', () {

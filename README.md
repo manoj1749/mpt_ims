@@ -147,7 +147,7 @@ The build output will be in the `build/windows` directory.
    ```
 3. Distribute `build/installer/MPT-IMS-Setup-<version>.exe`.
 
-The script reads `useMagnetPowerTech` from `lib/utils/company_config.dart` and
+The script reads `useMagnetPowerTech` from `lib/core/utils/company_config.dart` and
 brands the installer accordingly. With the flag set to `true`, it creates
 `Magnet-IMS-Setup-<version>.exe`; with it set to `false`, it creates
 `Aimant-IMS-Setup-<version>.exe`. The variants use separate install folders,
@@ -272,30 +272,44 @@ flutter clean && flutter run
 
 ### Project Structure
 
+One folder per homepage card, each with the same layers:
+
 ```
 lib/
-├── db/                 # Hive database initialization
-├── layout/             # App scaffold and navigation
-├── models/             # Data models and Hive adapters
-├── pages/              # UI pages organized by modules
-├── provider/           # Riverpod state management
-├── services/           # Firebase and other services
-└── widgets/            # Reusable UI components
+├── main.dart, firebase_options.dart
+├── core/                      # App-wide plumbing
+│   ├── data/                  # FirestoreRepository base, Hive initializer
+│   ├── state/                 # BaseProvider (live-synced Riverpod state)
+│   ├── presentation/pages/    # Login
+│   └── utils/                 # company_config.dart, diagnostic logger
+├── shared/                    # Reusable widgets (grid config, dialogs) and services (PDF)
+├── home/                      # Dashboard / app shell and menu
+├── accounts/  hr/  sales/  design/  planning/  purchase/
+├── stores/  quality/  internal_delivery_challan/  stocks/
+│   └── <feature>/
+│       ├── data/models/       # Models + generated Hive adapters (.g.dart)
+│       ├── repository/        # Firestore document mapping for the feature
+│       └── presentation/
+│           ├── pages/         # Screens
+│           ├── widgets/       # Feature-specific dialogs/widgets
+│           └── state/         # Riverpod notifiers and providers
 ```
+
+A page sits under the homepage card it appears on (e.g. Stock Transfer is under `stores/`).
 
 ### Adding New Features
 
-1. Create model classes in `lib/models/`
-2. Generate Hive adapters with `build_runner`
-3. Create provider classes in `lib/provider/`
-4. Add UI pages in appropriate `lib/pages/` subdirectory
-5. Update navigation in `lib/layout/app_scaffold.dart`
+1. Create the model in `lib/<feature>/data/models/` and generate its Hive adapter with `build_runner`
+2. Create `lib/<feature>/repository/<name>_repository.dart` extending `FirestoreRepository` (collection name, `toMap`, `fromMap`, `idOf`)
+3. Create the notifier in `lib/<feature>/presentation/state/` extending `BaseProvider` with that repository
+4. Add pages in `lib/<feature>/presentation/pages/`
+5. Add the menu entry in `lib/home/presentation/pages/app_scaffold.dart`
 
 ### State Management
 
-- **Riverpod**: Primary state management solution
-- **Hive Boxes**: Local data persistence
-- **Firebase**: Remote data synchronization
+- **Repositories** (`FirestoreRepository`): all Firestore and Hive access for one collection
+- **Riverpod notifiers** (`BaseProvider`): in-memory state kept live from Firestore, plus business logic
+- **Hive boxes**: offline cache; **Firebase**: source of truth, synced live across machines
 
 ## 🤝 Contributing
 

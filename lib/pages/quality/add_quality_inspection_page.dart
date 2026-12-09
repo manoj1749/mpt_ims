@@ -9,6 +9,8 @@ import '../../provider/material_provider.dart';
 import '../../models/material_item.dart';
 import '../../provider/store_inward_provider.dart';
 import '../../provider/category_parameter_provider.dart';
+import '../../provider/customer_scope_material_issue_master_provider.dart';
+import '../../models/customer_scope_material_issue_master.dart';
 
 import '../../models/category.dart';
 import '../../provider/category_provider.dart';
@@ -119,6 +121,48 @@ class _AddQualityInspectionPageState
     return 'QI$year$month$day$random';
   }
 
+  /// Material (for its category): in-house master first, then the customer
+  /// scope master (customer scope GRNs use its part numbers), then a
+  /// description match, else 'General'.
+  MaterialItem _findMaterial(
+    List<MaterialItem> materials,
+    List<CustomerScopeMaterialIssueMaster> csMaterials,
+    String code,
+    String description,
+    String unit,
+  ) {
+    final c = code.trim();
+    final inHouse = materials
+        .where((m) => m.partNo.trim() == c || m.slNo == c)
+        .firstOrNull;
+    if (inHouse != null) return inHouse;
+
+    final cs = csMaterials.where((m) => m.partNo.trim() == c).firstOrNull;
+    if (cs != null) {
+      return MaterialItem(
+        slNo: code,
+        description: cs.description,
+        partNo: code,
+        unit: cs.unit,
+        category: cs.category.trim().isEmpty ? 'General' : cs.category,
+        subCategory: cs.subCategory,
+      );
+    }
+
+    return materials
+            .where((m) =>
+                m.description.toLowerCase() == description.toLowerCase())
+            .firstOrNull ??
+        MaterialItem(
+          slNo: code,
+          description: description,
+          partNo: code,
+          unit: unit,
+          category: 'General',
+          subCategory: '',
+        );
+  }
+
   void _loadAllPendingItems() {
     // show loader while (re)loading
     if (mounted) {
@@ -129,6 +173,7 @@ class _AddQualityInspectionPageState
     // Use read() for initial synchronous fetch; watch() inside non-build can
     // cause empty values on first frame.
     final materials = ref.read(materialListProvider);
+    final csMaterials = ref.read(customerScopeMaterialIssueMasterListProvider);
     final inwards = ref.read(storeInwardProvider);
     final inspections = ref.read(qualityInspectionProvider);
     final categories = ref.read(categoryListProvider);
@@ -175,18 +220,12 @@ class _AddQualityInspectionPageState
 
       for (var inwardItem in grn.items) {
         // Find the material to get its category
-        final material = materials.firstWhere(
-          (m) =>
-              m.partNo == inwardItem.materialCode ||
-              m.slNo == inwardItem.materialCode,
-          orElse: () => MaterialItem(
-            slNo: inwardItem.materialCode,
-            description: inwardItem.materialDescription,
-            partNo: inwardItem.materialCode,
-            unit: inwardItem.unit,
-            category: 'General',
-            subCategory: '',
-          ),
+        final material = _findMaterial(
+          materials,
+          csMaterials,
+          inwardItem.materialCode,
+          inwardItem.materialDescription,
+          inwardItem.unit,
         );
 
         // Get the category settings
@@ -272,21 +311,12 @@ class _AddQualityInspectionPageState
         final firstItemData = firstGRN.first;
 
         // Find the material to get its category
-        final material = materials.firstWhere(
-          (m) => m.slNo == materialCode || m.partNo == materialCode,
-          orElse: () => materials.firstWhere(
-            (m) =>
-                m.description.toLowerCase() ==
-                firstItemData['materialDescription'].toLowerCase(),
-            orElse: () => MaterialItem(
-              slNo: materialCode,
-              description: firstItemData['materialDescription'],
-              partNo: materialCode,
-              unit: firstItemData['unit'],
-              category: 'General',
-              subCategory: '',
-            ),
-          ),
+        final material = _findMaterial(
+          materials,
+          csMaterials,
+          materialCode,
+          firstItemData['materialDescription'],
+          firstItemData['unit'],
         );
 
         // Initialize GRN quantities
@@ -502,6 +532,11 @@ class _AddQualityInspectionPageState
       }
     });
     ref.listen(categoryParameterProvider, (prev, next) {
+      if (mounted && (_items.isEmpty || _isLoading)) {
+        _loadAllPendingItems();
+      }
+    });
+    ref.listen(customerScopeMaterialIssueMasterListProvider, (prev, next) {
       if (mounted && (_items.isEmpty || _isLoading)) {
         _loadAllPendingItems();
       }

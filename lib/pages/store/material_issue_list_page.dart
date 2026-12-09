@@ -8,6 +8,8 @@ import 'package:pluto_grid/pluto_grid.dart';
 import 'package:collection/collection.dart';
 import 'package:dropdown_button2/dropdown_button2.dart';
 import '../../provider/material_issue_provider.dart';
+import '../../provider/material_request_provider.dart';
+import '../../models/material_request.dart';
 import '../../widgets/pluto_grid_configuration.dart';
 import 'add_material_issue_page.dart';
 
@@ -37,6 +39,110 @@ class _MaterialIssueListPageState extends ConsumerState<MaterialIssueListPage> {
   TextEditingController? _toQtyController;
 
   final TextEditingController _dropdownSearchController = TextEditingController();
+
+  /// MR lines (mrNo, materialCode) ticked on the Pending Requests tab.
+  final Set<(String, String)> _selectedMrLines = {};
+
+  /// Same per-line rows as the Material Request list (active requests only).
+  Widget _buildPendingRequestsTab(List<MaterialRequest> requests) {
+    final pending = requests
+        .where((r) => r.status != 'Completed' && r.status != 'Issued')
+        .toList();
+    final rows = <PlutoRow>[];
+    var serialNo = 1;
+    for (final req in pending) {
+      for (final item in req.items) {
+        rows.add(PlutoRow(cells: {
+          'select': PlutoCell(value: ''),
+          'serialNo': PlutoCell(value: serialNo++),
+          'jobNo': PlutoCell(value: req.jobNo ?? ''),
+          'issueNo': PlutoCell(value: req.issueNo),
+          'issueDate': PlutoCell(value: req.date),
+          'partNo': PlutoCell(value: item.materialCode),
+          'description': PlutoCell(value: item.materialDescription),
+          'issueQty': PlutoCell(value: item.quantity),
+          'unit': PlutoCell(value: item.unit),
+          'issuedBy': PlutoCell(value: req.issuedBy),
+          'status': PlutoCell(value: req.status),
+        }));
+      }
+    }
+
+    PlutoColumn col(String title, String field, double width) => PlutoColumn(
+          title: title,
+          field: field,
+          type: PlutoColumnType.text(),
+          width: width,
+          enableEditingMode: false,
+        );
+
+    final requestColumns = [
+      PlutoColumn(
+        title: '',
+        field: 'select',
+        type: PlutoColumnType.text(),
+        width: 50,
+        enableEditingMode: false,
+        enableSorting: false,
+        renderer: (ctx) {
+          final line = (
+            ctx.row.cells['issueNo']!.value as String,
+            ctx.row.cells['partNo']!.value as String,
+          );
+          return Checkbox(
+            value: _selectedMrLines.contains(line),
+            onChanged: (value) => setState(() {
+              value == true
+                  ? _selectedMrLines.add(line)
+                  : _selectedMrLines.remove(line);
+            }),
+          );
+        },
+      ),
+      PlutoColumn(
+        title: 'S.No',
+        field: 'serialNo',
+        type: PlutoColumnType.number(),
+        width: 60,
+        enableEditingMode: false,
+      ),
+      col('Job No', 'jobNo', 120),
+      col('Issue No', 'issueNo', 120),
+      col('Issue Date', 'issueDate', 120),
+      col('Part No', 'partNo', 120),
+      col('Description', 'description', 220),
+      col('Issue Qty', 'issueQty', 100),
+      col('Unit', 'unit', 80),
+      col('Issued By', 'issuedBy', 120),
+      col('Status', 'status', 100),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _selectedMrLines.isEmpty
+                ? 'Tick lines, then use "New Material Issue" to issue them.'
+                : '${_selectedMrLines.length} line(s) selected',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: PlutoGrid(
+              // New grid when the requests change; ticking keeps it.
+              key: ValueKey(identityHashCode(requests)),
+              columns: requestColumns,
+              rows: rows,
+              onLoaded: (event) => event.stateManager.setShowColumnFilter(true),
+              configuration: PlutoGridConfigurations.darkMode(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -680,10 +786,19 @@ class _MaterialIssueListPageState extends ConsumerState<MaterialIssueListPage> {
   Widget build(BuildContext context) {
     // Watch the provider to trigger rebuilds
     ref.watch(materialIssueProvider);
+    final requests = ref.watch(materialRequestProvider);
 
-    return Scaffold(
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
       appBar: AppBar(
         title: const Text('Material Issues'),
+        bottom: const TabBar(
+          tabs: [
+            Tab(text: 'Pending Requests'),
+            Tab(text: 'Issued'),
+          ],
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -704,42 +819,53 @@ class _MaterialIssueListPageState extends ConsumerState<MaterialIssueListPage> {
           ),
           const SizedBox(width: 16),
           FilledButton.icon(
-            onPressed: () {
-              Navigator.push(
+            onPressed: () async {
+              // Ticked Pending Requests lines come pre-selected.
+              await Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (context) => const AddMaterialIssuePage(
+                  builder: (context) => AddMaterialIssuePage(
                     existingIssue: null,
                     index: null,
+                    initialMrLines: _selectedMrLines.toList(),
                   ),
                 ),
               );
+              if (mounted) setState(() => _selectedMrLines.clear());
             },
             icon: const Icon(Icons.add),
-            label: const Text('New Material Issue'),
+            label: Text(_selectedMrLines.isEmpty
+                ? 'New Material Issue'
+                : 'New Material Issue (${_selectedMrLines.length})'),
           ),
           const SizedBox(width: 16),
         ],
       ),
-      body: Container(
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          children: [
-            _buildHeader(),
-            const SizedBox(height: 8),
-            Expanded(
-              child: PlutoGrid(
-                key: ValueKey(_gridRebuildToken),
-                columns: columns,
-                rows: _getRows(),
-                onLoaded: (PlutoGridOnLoadedEvent event) {
-                  stateManager = event.stateManager;
-                },
-                configuration: PlutoGridConfigurations.darkMode(),
-              ),
+      body: TabBarView(
+        children: [
+          _buildPendingRequestsTab(requests),
+          Container(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              children: [
+                _buildHeader(),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: PlutoGrid(
+                    key: ValueKey(_gridRebuildToken),
+                    columns: columns,
+                    rows: _getRows(),
+                    onLoaded: (PlutoGridOnLoadedEvent event) {
+                      stateManager = event.stateManager;
+                    },
+                    configuration: PlutoGridConfigurations.darkMode(),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
       ),
     );
   }

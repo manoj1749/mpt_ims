@@ -53,6 +53,7 @@ class StoreInwardNotifier extends BaseProvider<StoreInward> {
       'isCustomerScope': inward.isCustomerScope,
       'customerId': inward.customerId,
       'customerName': inward.customerName,
+      'supplierDcNo': inward.supplierDcNo,
       'items': inward.items
           .map((item) => {
                 'materialCode': item.materialCode,
@@ -93,6 +94,7 @@ class StoreInwardNotifier extends BaseProvider<StoreInward> {
       isCustomerScope: data['isCustomerScope'] ?? false,
       customerId: data['customerId'] ?? '',
       customerName: data['customerName'] ?? '',
+      supplierDcNo: data['supplierDcNo'] ?? '',
       items: (data['items'] as List<dynamic>?)
               ?.map((item) => InwardItem(
                     materialCode: item['materialCode'] ?? '',
@@ -723,13 +725,8 @@ class StoreInwardNotifier extends BaseProvider<StoreInward> {
     print('New Status: $newStatus');
     inward.status = newStatus;
 
-    // Use BaseProvider's update method to ensure proper persistence
+    // The notifier update also routes stock changes to the matching stock type.
     await update(inward);
-
-    // Update stock maintenance
-    await _ref
-        .read(stockMaintenanceProvider.notifier)
-        .updateStockFromGRN(inward);
   }
 
   // Helper method to mark PO as having GR

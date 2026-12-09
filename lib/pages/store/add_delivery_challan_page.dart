@@ -13,6 +13,9 @@ import '../../provider/supplier_provider.dart';
 import '../../provider/sale_order_provider.dart';
 import '../../provider/customer_scope_material_issue_master_provider.dart';
 import '../../provider/stock_maintenance_provider.dart';
+import '../../provider/bill_of_preparation_provider.dart';
+import '../../provider/customer_scope_stock_maintenance_provider.dart';
+import '../../provider/store_inward_provider.dart';
 
 // Use the provider from the provider file
 
@@ -81,6 +84,7 @@ class _AddDeliveryChallanPageState
     _isReturnable = widget.deliveryChallan?.isReturnable ?? false;
     _items =
         widget.deliveryChallan?.items.map((i) => i.copyWith()).toList() ?? [];
+    if (_items.isNotEmpty) _materialSource = _items.first.materialSource;
     _selectedDate = widget.deliveryChallan?.dcDate ??
         DateTime.now().toString().split(' ')[0];
 
@@ -162,9 +166,116 @@ class _AddDeliveryChallanPageState
           unit: '',
           quantity: 0,
           jobNo: null,
+          materialSource: _materialSource,
         ),
       );
     });
+  }
+
+  /// Boards offered for a job order item: boards whose BOP lists this material
+  /// from the same source AND that have stock of it, with the available qty.
+  Map<String, double> _jobOrderBoardsFor(DeliveryChallanItem item) {
+    final code = item.materialCode.trim();
+    if (code.isEmpty) return {};
+    final bopBoards = ref
+        .read(billOfPreparationProvider)
+        .where((bop) => bop.materials.any((m) =>
+            m.materialCode.trim() == code &&
+            m.materialSource == item.materialSource))
+        .map((bop) => bop.jobNo.trim())
+        .toSet();
+
+    final result = <String, double>{};
+    if (item.isCustomerScope) {
+      final saleOrders = ref.read(saleOrderProvider);
+      final csStock = ref.read(customerScopeStockMaintenanceProvider.notifier);
+      final grBoardCustomers = customerScopeJobCustomersFromGRs(
+        ref.read(storeInwardProvider),
+        code,
+      );
+      for (final board in {...bopBoards, ...grBoardCustomers.keys}) {
+        final customerName = customerForBoard(saleOrders, board);
+        final grCustomers = grBoardCustomers[board] ?? {};
+        if (customerName != null &&
+            customerName.isNotEmpty &&
+            grCustomers.isNotEmpty &&
+            !grCustomers.contains(customerName)) {
+          continue;
+        }
+        if ((customerName == null || customerName.isEmpty) &&
+            grCustomers.length > 1) {
+          continue;
+        }
+        final stockCustomerName =
+            customerName != null && customerName.isNotEmpty
+                ? customerName
+                : (grCustomers.length == 1 ? grCustomers.first : null);
+        final qty =
+            csStock.stockForBoard(code, stockCustomerName)?.currentStock ?? 0.0;
+        if (qty > 0) result[board] = qty;
+      }
+    } else {
+      final available =
+          ref.read(stockMaintenanceProvider.notifier).jobWiseAvailability(code);
+      for (final entry in available.entries) {
+        // General stock is usable for in-house items; customer scope has none.
+        if ((entry.key == 'General' || bopBoards.contains(entry.key)) &&
+            entry.value > 0) {
+          result[entry.key] = entry.value;
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Cost per unit from the most recent customer scope GR for this material,
+  /// limited to [customerName] when known. 0 when there is no such GR.
+  double _customerScopeGrRate(String materialCode, String? customerName) {
+    final code = materialCode.trim();
+    String? latestDate;
+    double rate = 0.0;
+    for (final grn in ref.read(storeInwardProvider)) {
+      if (!grn.isCustomerScope) continue;
+      if (customerName != null && grn.customerName.trim() != customerName) {
+        continue;
+      }
+      for (final item in grn.items) {
+        if (item.materialCode.trim() != code) continue;
+        final itemRate = double.tryParse(item.costPerUnit) ?? 0.0;
+        if (itemRate <= 0) continue;
+        // grnDate is yyyy-MM-dd, so string order is date order.
+        if (latestDate == null || grn.grnDate.compareTo(latestDate) >= 0) {
+          latestDate = grn.grnDate;
+          rate = itemRate;
+        }
+      }
+    }
+    return rate;
+  }
+
+  List<DropdownMenuItem<String>> _jobOrderBoardItems(DeliveryChallanItem item) {
+    final boards = _jobOrderBoardsFor(item);
+    // Closed jobs (final DC done) are read-only.
+    final closed = closedJobNumbers(ref.read(saleOrderProvider));
+    boards.removeWhere((board, _) => closed.contains(board));
+    final current = item.jobNo;
+    final keys = boards.keys.toList()
+      ..sort((a, b) => a == 'General'
+          ? -1
+          : b == 'General'
+              ? 1
+              : a.compareTo(b));
+    return [
+      // Keep a saved board selectable when editing, even if its stock is used up.
+      if (current != null && current.isNotEmpty && !boards.containsKey(current))
+        DropdownMenuItem(value: current, child: Text('$current (selected)')),
+      for (final board in keys)
+        DropdownMenuItem(
+          value: board,
+          child: Text(
+              '$board  (${boards[board]!.toStringAsFixed(2)} ${item.unit} available)'),
+        ),
+    ];
   }
 
   void _removeItem(int index) {
@@ -386,7 +497,10 @@ class _AddDeliveryChallanPageState
                               unit: material.unit,
                               quantity: quantity,
                               jobNo: null,
-                              price: 0.0,
+                              price: widget.presetDcType == 'job_order'
+                                  ? _customerScopeGrRate(material.partNo, null)
+                                  : 0.0,
+                              materialSource: 'customer_scope',
                             ),
                           );
                         } else {
@@ -398,7 +512,9 @@ class _AddDeliveryChallanPageState
                               unit: m.unit,
                               quantity: quantity,
                               jobNo: null,
-                              price: 0.0,
+                              price: widget.presetDcType == 'job_order'
+                                  ? m.saleRateAsDouble
+                                  : 0.0,
                             ),
                           );
                         }
@@ -721,6 +837,10 @@ class _AddDeliveryChallanPageState
         ref.watch(customerScopeMaterialIssueMasterListProvider);
     final stockRecords = ref.watch(stockMaintenanceProvider);
     final allDeliveryChallans = ref.watch(deliveryChallanListProvider);
+    // Job order board lists read these; watch so they update live.
+    ref.watch(billOfPreparationProvider);
+    ref.watch(customerScopeStockMaintenanceProvider);
+    ref.watch(storeInwardProvider);
 
     final boardJobs = <String>{
       ...saleOrders
@@ -732,7 +852,10 @@ class _AddDeliveryChallanPageState
                 ...stock.prDetails.values.map((detail) => detail.jobNo),
               ])
           .where((jobNo) => jobNo.trim().isNotEmpty && jobNo != 'General'),
-    }.toList()
+    }
+        // Closed jobs (final DC done) are read-only.
+        .where((job) => !closedJobNumbers(saleOrders).contains(job.trim()))
+        .toList()
       ..sort();
 
     // Get outward DC items for material return
@@ -1226,8 +1349,20 @@ class _AddDeliveryChallanPageState
                                             material.description,
                                         unit: material.unit,
                                         quantity: item.quantity,
-                                        jobNo: item.jobNo,
-                                        price: item.price,
+                                        // Boards depend on the material, so a new
+                                        // material clears the job order board.
+                                        jobNo:
+                                            widget.presetDcType == 'job_order'
+                                                ? null
+                                                : item.jobNo,
+                                        // Latest customer scope GR rate; refined
+                                        // to the board's customer on board pick.
+                                        price:
+                                            widget.presetDcType == 'job_order'
+                                                ? _customerScopeGrRate(
+                                                    material.partNo, null)
+                                                : item.price,
+                                        materialSource: 'customer_scope',
                                       );
                                     } else {
                                       final m = material as MaterialItem;
@@ -1236,8 +1371,14 @@ class _AddDeliveryChallanPageState
                                         materialDescription: m.description,
                                         unit: m.unit,
                                         quantity: item.quantity,
-                                        jobNo: item.jobNo,
-                                        price: item.price,
+                                        jobNo:
+                                            widget.presetDcType == 'job_order'
+                                                ? null
+                                                : item.jobNo,
+                                        price:
+                                            widget.presetDcType == 'job_order'
+                                                ? m.saleRateAsDouble
+                                                : item.price,
                                       );
                                     }
                                   });
@@ -1403,8 +1544,20 @@ class _AddDeliveryChallanPageState
                                             material.description,
                                         unit: material.unit,
                                         quantity: item.quantity,
-                                        jobNo: item.jobNo,
-                                        price: item.price,
+                                        // Boards depend on the material, so a new
+                                        // material clears the job order board.
+                                        jobNo:
+                                            widget.presetDcType == 'job_order'
+                                                ? null
+                                                : item.jobNo,
+                                        // Latest customer scope GR rate; refined
+                                        // to the board's customer on board pick.
+                                        price:
+                                            widget.presetDcType == 'job_order'
+                                                ? _customerScopeGrRate(
+                                                    material.partNo, null)
+                                                : item.price,
+                                        materialSource: 'customer_scope',
                                       );
                                     } else {
                                       final m = material as MaterialItem;
@@ -1413,8 +1566,14 @@ class _AddDeliveryChallanPageState
                                         materialDescription: m.description,
                                         unit: m.unit,
                                         quantity: item.quantity,
-                                        jobNo: item.jobNo,
-                                        price: item.price,
+                                        jobNo:
+                                            widget.presetDcType == 'job_order'
+                                                ? null
+                                                : item.jobNo,
+                                        price:
+                                            widget.presetDcType == 'job_order'
+                                                ? m.saleRateAsDouble
+                                                : item.price,
                                       );
                                     }
                                   });
@@ -1452,6 +1611,10 @@ class _AddDeliveryChallanPageState
                             const SizedBox(width: 12),
                             Expanded(
                               child: TextFormField(
+                                // Rebuild when material/board changes so the
+                                // auto-filled price shows (not on each keystroke).
+                                key: ValueKey(
+                                    'price_${index}_${item.materialCode}_${item.jobNo}'),
                                 initialValue: item.price.toString(),
                                 decoration: const InputDecoration(
                                   labelText: 'Price',
@@ -1490,18 +1653,22 @@ class _AddDeliveryChallanPageState
                                   labelText: 'Board / Job No',
                                   border: OutlineInputBorder(),
                                 ),
-                                items: [
-                                  if (widget.presetDcType != 'job_order')
-                                    const DropdownMenuItem(
-                                      value: 'General',
-                                      child: Text('General'),
-                                    ),
-                                  ...boardJobs
-                                      .map((boardNo) => DropdownMenuItem(
-                                            value: boardNo,
-                                            child: Text(boardNo),
-                                          )),
-                                ],
+                                hint: widget.presetDcType == 'job_order'
+                                    ? const Text('Select a board with stock')
+                                    : null,
+                                items: widget.presetDcType == 'job_order'
+                                    ? _jobOrderBoardItems(item)
+                                    : [
+                                        const DropdownMenuItem(
+                                          value: 'General',
+                                          child: Text('General'),
+                                        ),
+                                        ...boardJobs
+                                            .map((boardNo) => DropdownMenuItem(
+                                                  value: boardNo,
+                                                  child: Text(boardNo),
+                                                )),
+                                      ],
                                 dropdownSearchData: DropdownSearchData(
                                   searchController: _jobSearchController,
                                   searchInnerWidgetHeight: 50,
@@ -1525,17 +1692,38 @@ class _AddDeliveryChallanPageState
                                   if (!isOpen) _jobSearchController.clear();
                                 },
                                 onChanged: (value) {
+                                  // Customer scope rate: latest GR of the
+                                  // board's customer (kept if there is none).
+                                  final csRate = widget.presetDcType ==
+                                              'job_order' &&
+                                          item.isCustomerScope &&
+                                          value != null
+                                      ? _customerScopeGrRate(
+                                          item.materialCode,
+                                          customerForBoard(
+                                              ref.read(saleOrderProvider),
+                                              value))
+                                      : 0.0;
                                   setState(() {
                                     _items[index] = item.copyWith(
-                                      jobNo: value == 'General' ? null : value,
+                                      // Job orders keep 'General' so stock is
+                                      // deducted from the General bucket.
+                                      jobNo: value == 'General' &&
+                                              widget.presetDcType !=
+                                                  'job_order'
+                                          ? null
+                                          : value,
+                                      price: csRate > 0 ? csRate : null,
                                     );
                                   });
                                 },
                                 validator: widget.presetDcType == 'job_order'
-                                    ? (value) =>
-                                        value == null || value == 'General'
-                                            ? 'Select a Board / Job No'
-                                            : null
+                                    ? (value) => value == null ||
+                                            value.isEmpty ||
+                                            (value == 'General' &&
+                                                item.isCustomerScope)
+                                        ? 'Select a Board / Job No'
+                                        : null
                                     : null,
                               ),
                             ),

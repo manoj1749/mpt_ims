@@ -14,17 +14,29 @@ import '../../provider/material_provider.dart';
 import '../../provider/material_request_provider.dart';
 import '../../provider/material_issue_provider.dart';
 import '../../provider/stock_maintenance_provider.dart';
+import '../../provider/customer_scope_stock_maintenance_provider.dart';
+import '../../provider/sale_order_provider.dart';
 import '../store/select_jobs_dialog.dart';
+import 'stock_transfer_page.dart';
 import 'dart:math' as math;
 
 class AddMaterialIssuePage extends ConsumerStatefulWidget {
   final MaterialIssue? existingIssue;
   final int? index;
 
+  /// MR lines (mrNo, materialCode) to pre-tick, from the Pending Requests tab.
+  final List<(String, String)>? initialMrLines;
+
+  /// Direct (no-MR) lines draw on the board customer's customer scope stock
+  /// instead of purchased job stock.
+  final bool customerScope;
+
   const AddMaterialIssuePage({
     super.key,
     this.existingIssue,
     this.index,
+    this.initialMrLines,
+    this.customerScope = false,
   });
 
   @override
@@ -134,6 +146,19 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
               'Filtered MR: ${mr.issueNo}, Status: ${mr.status}, Job: ${mr.jobNo}');
         }
         _updateMaterialMRItems(materialRequests);
+
+        // Pre-tick the lines chosen on the Material Issue list (only those
+        // still pending appear in materialMRItems).
+        final initial = widget.initialMrLines ?? const [];
+        if (initial.isNotEmpty && mounted) {
+          setState(() {
+            for (final (material, mrItem, mr) in materialMRItems) {
+              if (initial.contains((mr.issueNo, mrItem.materialCode))) {
+                selectedMRs['${material.partNo}_${mr.issueNo}'] = true;
+              }
+            }
+          });
+        }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -149,6 +174,9 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
     // Dispose all quantity controllers
     for (var controller in qtyControllers.values) {
       controller.dispose();
+    }
+    for (final line in directLines) {
+      line.dispose();
     }
     _vendorSearchController.dispose();
     super.dispose();
@@ -221,8 +249,12 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
       return totalIssued;
     }
 
+    // Closed jobs (final DC done) can't be issued to.
+    final closed = closedJobNumbers(ref.read(saleOrderProvider));
+
     // Filter MRs and their items based on actual issued quantities
     final filteredMRs = materialRequests.where((mr) {
+      if (closed.contains(mr.jobNo?.trim())) return false;
       // Filter by selected jobs
       if (!selectedJobs.contains('All') && !selectedJobs.contains(mr.jobNo)) {
         return false;
@@ -321,13 +353,23 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
       }
     }
 
-    if (!hasSelectedItems) {
+    if (!hasSelectedItems && directLines.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
             content: Text(
                 'Please select at least one item and enter a valid quantity')),
       );
       return;
+    }
+
+    for (final line in directLines) {
+      final error = _directLineError(line);
+      if (error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Direct item: $error')),
+        );
+        return;
+      }
     }
 
     // Group items by material code
@@ -380,9 +422,24 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
           );
         }
       } else {
-        await ref
-            .read(materialIssueProvider.notifier)
-            .createMaterialIssue(materialIssue);
+        final directMrNos = await _addDirectItems(issueNo, materialIssue.items);
+        await ref.read(materialIssueProvider.notifier).createMaterialIssue(
+            materialIssue,
+            skipStockMrNos: widget.customerScope ? directMrNos : const {});
+        if (widget.customerScope) {
+          final saleOrders = ref.read(saleOrderProvider);
+          for (final line in directLines) {
+            await ref
+                .read(customerScopeStockMaintenanceProvider.notifier)
+                .consumeForJob(
+                  materialCode: line.materialCode!,
+                  customerName: customerForBoard(saleOrders, line.jobNo!),
+                  jobNo: line.jobNo!,
+                  issueNo: issueNo,
+                  quantity: double.parse(line.qty.text.trim()),
+                );
+          }
+        }
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -526,6 +583,10 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
                 ],
               ),
               const SizedBox(height: 24),
+              if (widget.existingIssue == null) ...[
+                _buildDirectSection(),
+                const SizedBox(height: 16),
+              ],
               // Select All Row
               Container(
                 padding:
@@ -745,4 +806,299 @@ class _AddMaterialIssuePageState extends ConsumerState<AddMaterialIssuePage> {
 
   // Add this field to track selected PRs
   final Map<String, String> selectedPRs = {};
+
+  // Lines issued directly against a job, without an existing MR.
+  final List<_DirectLine> directLines = [];
+
+  /// Stock the job can still give for [code]: its job bucket (purchased) or
+  /// its customer's customer scope stock, less MR lines already ticked here
+  /// for the same job and material.
+  double _directAvailable(String jobNo, String code) {
+    if (widget.customerScope) {
+      final customer = customerForBoard(ref.read(saleOrderProvider), jobNo);
+      return ref
+              .read(customerScopeStockMaintenanceProvider.notifier)
+              .stockForBoard(code, customer)
+              ?.currentStock ??
+          0.0;
+    }
+    var available = ref
+        .read(stockMaintenanceProvider.notifier)
+        .availableStockForJob(code, jobNo);
+    for (final (material, _, mr) in materialMRItems) {
+      final key = '${material.partNo}_${mr.issueNo}';
+      if (material.partNo == code &&
+          (mr.jobNo ?? 'General') == jobNo &&
+          selectedMRs[key] == true) {
+        available -= double.tryParse(qtyControllers[key]?.text ?? '') ?? 0;
+      }
+    }
+    return available;
+  }
+
+  String? _directLineError(_DirectLine line) {
+    final jobNo = line.jobNo;
+    final code = line.materialCode;
+    if (jobNo == null || code == null) return 'Select a job and a material';
+    final qty = double.tryParse(line.qty.text.trim()) ?? 0;
+    if (qty <= 0) return 'Enter a quantity above 0 for $code';
+    if (directLines
+            .where((l) => l.jobNo == jobNo && l.materialCode == code)
+            .length >
+        1) {
+      return '$code is added twice for job $jobNo';
+    }
+    final available = _directAvailable(jobNo, code);
+    if (qty > available + 0.0001) {
+      return 'Only ${available.toStringAsFixed(2)} of $code available on job $jobNo';
+    }
+    return null;
+  }
+
+  /// Creates one MR per job for the direct lines, already marked 'Issued',
+  /// and adds the lines to [items] against those MRs. Returns the MR numbers.
+  Future<Set<String>> _addDirectItems(
+      String issueNo, List<MaterialIssueItem> items) async {
+    final mrNotifier = ref.read(materialRequestProvider.notifier);
+    final materials = ref.read(materialListProvider);
+    final byJob = <String, List<_DirectLine>>{};
+    for (final line in directLines) {
+      byJob.putIfAbsent(line.jobNo!, () => []).add(line);
+    }
+    final mrNos = <String>{};
+    for (final entry in byJob.entries) {
+      final mrNo = mrNotifier.generateRequestNumber();
+      final lines = [
+        for (final line in entry.value)
+          (
+            materials.firstWhere((m) => m.partNo == line.materialCode),
+            double.parse(line.qty.text.trim())
+          )
+      ];
+      await mrNotifier.addMaterialRequest(MaterialRequest(
+        issueNo: mrNo,
+        date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        jobNo: entry.key,
+        issuedBy: 'Direct Issue $issueNo',
+        status: 'Issued',
+        items: [
+          for (final (material, qty) in lines)
+            MaterialRequestItem(
+              materialCode: material.partNo,
+              materialDescription: material.description,
+              unit: material.unit,
+              quantity: qty.toString(),
+              issueNo: mrNo,
+              issuedQuantities: {issueNo: qty},
+            ),
+        ],
+      ));
+      mrNos.add(mrNo);
+
+      for (final (material, qty) in lines) {
+        var item =
+            items.where((i) => i.materialCode == material.partNo).firstOrNull;
+        if (item == null) {
+          item = MaterialIssueItem(
+            materialCode: material.partNo,
+            materialDescription: material.description,
+            unit: material.unit,
+            quantity: 0,
+            mrDetails: {},
+            issuedQuantities: {},
+            prMapping: {},
+          );
+          items.add(item);
+        }
+        item.mrDetails[mrNo] =
+            ItemMRDetails(mrNo: mrNo, jobNo: entry.key, quantity: qty);
+        item.issuedQuantities[mrNo] = qty;
+        item.quantity += qty;
+      }
+    }
+    return mrNos;
+  }
+
+  Widget _searchDropdown({
+    required String hint,
+    required String? value,
+    required List<(String, String)> options,
+    required TextEditingController search,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return DropdownButtonFormField2<String>(
+      value: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: hint,
+        border: const OutlineInputBorder(),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      ),
+      dropdownSearchData: DropdownSearchData(
+        searchController: search,
+        searchInnerWidgetHeight: 56,
+        searchInnerWidget: Padding(
+          padding: const EdgeInsets.all(8.0),
+          child: TextFormField(
+            controller: search,
+            decoration: InputDecoration(
+              hintText: 'Search $hint...',
+              border: const OutlineInputBorder(),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            ),
+          ),
+        ),
+        searchMatchFn: (item, searchValue) {
+          final label = (item.child as Text).data ?? '';
+          return label.toLowerCase().contains(searchValue.toLowerCase());
+        },
+      ),
+      onMenuStateChange: (isOpen) {
+        if (!isOpen) search.clear();
+      },
+      items: [
+        for (final (v, label) in options)
+          DropdownMenuItem(
+              value: v, child: Text(label, overflow: TextOverflow.ellipsis)),
+      ],
+      onChanged: onChanged,
+    );
+  }
+
+  Widget _buildDirectSection() {
+    final jobs = {
+      for (final order in ref.watch(saleOrderProvider))
+        // Closed jobs (final DC done) can't take new issues.
+        if (order.jobNo.trim().isNotEmpty &&
+            order.jobStatus != closedJobStatus)
+          order.jobNo.trim(),
+    }.toList()
+      ..sort();
+    final materials = ref.watch(materialListProvider);
+    // Rebuild when stock changes (e.g. after a stock transfer).
+    ref.watch(stockMaintenanceProvider);
+    ref.watch(customerScopeStockMaintenanceProvider);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(8.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.customerScope
+                        ? 'Issue directly (no Material Request) - from the board customer\'s customer scope stock'
+                        : 'Issue directly (no Material Request) - from the job\'s stock',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                TextButton.icon(
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add item directly'),
+                  onPressed: () => setState(() => directLines.add(_DirectLine())),
+                ),
+              ],
+            ),
+            for (final line in directLines)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 2,
+                      child: _searchDropdown(
+                        hint: 'Job No',
+                        value: line.jobNo,
+                        options: [for (final j in jobs) (j, j)],
+                        search: line.jobSearch,
+                        onChanged: (v) => setState(() => line.jobNo = v),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 4,
+                      child: _searchDropdown(
+                        hint: 'Material',
+                        value: line.materialCode,
+                        // Map dedupes repeated part numbers (dropdown asserts on duplicates).
+                        options: {
+                          for (final m in materials)
+                            m.partNo: '${m.partNo} - ${m.description}'
+                        }.entries.map((e) => (e.key, e.value)).toList(),
+                        search: line.materialSearch,
+                        onChanged: (v) => setState(() => line.materialCode = v),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 130,
+                      child: Text(
+                        line.jobNo == null || line.materialCode == null
+                            ? 'Available: -'
+                            : 'Available: ${_directAvailable(line.jobNo!, line.materialCode!).toStringAsFixed(2)}',
+                      ),
+                    ),
+                    SizedBox(
+                      width: 120,
+                      child: TextFormField(
+                        controller: line.qty,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Issue Qty',
+                          border: OutlineInputBorder(),
+                        ),
+                        // Checked on save (_directLineError) with a snackbar.
+                      ),
+                    ),
+                    if (!widget.customerScope)
+                      IconButton(
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 20),
+                        tooltip: 'Stock Transfer',
+                        onPressed: line.materialCode == null
+                            ? null
+                            : () async {
+                                await Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => StockTransferPage(
+                                        materialCode: line.materialCode!),
+                                  ),
+                                );
+                                if (mounted) setState(() {});
+                              },
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 20),
+                      tooltip: 'Remove',
+                      onPressed: () => setState(() {
+                        directLines.remove(line);
+                        line.dispose();
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DirectLine {
+  String? jobNo;
+  String? materialCode;
+  final qty = TextEditingController();
+  final jobSearch = TextEditingController();
+  final materialSearch = TextEditingController();
+
+  void dispose() {
+    qty.dispose();
+    jobSearch.dispose();
+    materialSearch.dispose();
+  }
 }

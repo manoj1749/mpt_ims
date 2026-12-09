@@ -57,6 +57,18 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+if(MSVC)
+  foreach(FIREBASE_PLUGIN_TARGET
+      firebase_auth_plugin
+      firebase_core_plugin
+      cloud_firestore_plugin)
+    if(TARGET ${FIREBASE_PLUGIN_TARGET})
+      target_compile_definitions(${FIREBASE_PLUGIN_TARGET} PRIVATE
+        "_CRT_SECURE_NO_WARNINGS")
+    endif()
+  endforeach()
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

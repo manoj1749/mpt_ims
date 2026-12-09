@@ -221,7 +221,7 @@ class _AddCustomerScopeMaterialIssueMasterPageState extends ConsumerState<AddCus
         // Update item with current values
         item.slNo = _controllers['slNo']!.text;
         item.description = _controllers['description']!.text;
-        item.partNo = _controllers['partNo']!.text;
+        item.partNo = _controllers['partNo']!.text.trim();
         item.unit = _controllers['unit']!.text;
         item.storageLocation = _controllers['storageLocation']!.text;
         item.rackNumber = _controllers['rackNumber']!.text;
@@ -242,9 +242,6 @@ class _AddCustomerScopeMaterialIssueMasterPageState extends ConsumerState<AddCus
           item.slNo = newSlNo;
           await notifier.addCustomerScopeMaterialIssueMaster(item);
         }
-
-        // Ensure the material list is refreshed
-        ref.invalidate(customerScopeMaterialIssueMasterListProvider);
 
         if (mounted) {
           // Pop back to material master page

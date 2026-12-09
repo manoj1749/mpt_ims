@@ -1,4 +1,4 @@
-const bool useMagnetPowerTech = true; // Set to false for Aimant Industries
+const bool useMagnetPowerTech = false; // Set to false for Aimant Industries
 
 /// Company code prefix used for auto-generated codes.
 const String companyCodePrefix = useMagnetPowerTech ? 'MPT' : 'AI';

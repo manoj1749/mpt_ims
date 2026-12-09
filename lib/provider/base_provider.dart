@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -6,6 +7,28 @@ import 'package:flutter/widgets.dart'; // Added for WidgetsBinding
 import '../utils/company_config.dart';
 import '../utils/app_diagnostic_logger.dart';
 
+/// Applies live changes to a list by ID: a non-null model replaces the item
+/// with that ID (or is appended), a null model removes it. Untouched items
+/// keep their instances.
+List<T> mergeChangesById<T>(
+  List<T> current,
+  Iterable<(String, T?)> changes,
+  String Function(T) idOf,
+) {
+  final result = [...current];
+  for (final (id, model) in changes) {
+    final i = result.indexWhere((item) => idOf(item) == id);
+    if (model == null) {
+      if (i != -1) result.removeAt(i);
+    } else if (i != -1) {
+      result[i] = model;
+    } else {
+      result.add(model);
+    }
+  }
+  return result;
+}
+
 abstract class BaseProvider<T> extends StateNotifier<List<T>> {
   final Box<T> box;
   final String collectionName;
@@ -13,6 +36,13 @@ abstract class BaseProvider<T> extends StateNotifier<List<T>> {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   bool _isLoaded = false;
   bool _isLoading = false;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _subscription;
+  final Completer<void> _firstLoad = Completer<void>();
+  bool _forceFetch = false;
+
+  void _markFirstLoadDone() {
+    if (!_firstLoad.isCompleted) _firstLoad.complete();
+  }
 
   /// Resolves the actual Firestore collection reference. Shared collections
   /// go under the 'Shared' root document; all others go under the
@@ -26,20 +56,105 @@ abstract class BaseProvider<T> extends StateNotifier<List<T>> {
   }
 
   BaseProvider(this.box, this.collectionName) : super([]) {
-    // Start with empty state - data will be loaded when needed
-    // This ensures we always fetch fresh data from Firebase first
-
-    // Auto-load data immediately
-    _autoLoadData();
+    _subscribe();
   }
 
-  void _autoLoadData() {
-    // Load data asynchronously without blocking constructor
-    Future.microtask(() async {
-      if (!_isLoaded && !_isLoading) {
-        await loadData();
+  /// Live Firestore subscription. The first snapshot is the full load; later
+  /// snapshots apply only the changed docs, so every screen watching this
+  /// provider updates as soon as anyone (any machine) changes the data.
+  void _subscribe() {
+    _subscription?.cancel();
+    _subscription = _firestoreCollection.snapshots().listen(
+      _onSnapshot,
+      onError: (Object e, StackTrace stackTrace) {
+        AppDiagnosticLogger.write(
+            'Live sync failed: $collectionName; error=$e\n$stackTrace');
+        print('Live sync error for $collectionName: $e');
+        if (!_isLoaded && mounted && box.isNotEmpty) {
+          state = box.values.toList(); // offline fallback to Hive cache
+        }
+        _markFirstLoadDone();
+        // Firestore closes the stream after an error; resubscribe shortly.
+        Future.delayed(const Duration(seconds: 30), () {
+          if (mounted) _subscribe();
+        });
+      },
+    );
+  }
+
+  Future<void> _onSnapshot(
+      QuerySnapshot<Map<String, dynamic>> snapshot) async {
+    if (!mounted) return;
+
+    if (!_isLoaded) {
+      // An empty cache-only snapshot (offline start) must not wipe Hive.
+      if (snapshot.metadata.isFromCache && snapshot.docs.isEmpty) {
+        if (box.isNotEmpty) state = box.values.toList();
+        _markFirstLoadDone();
+        return;
       }
-    });
+      await _replaceAll(snapshot.docs);
+      return;
+    }
+
+    final changes = <(String, T?)>[];
+    for (final change in snapshot.docChanges) {
+      // Our own writes were already applied optimistically by add/update/delete.
+      if (change.doc.metadata.hasPendingWrites) continue;
+      final data = change.doc.data();
+      if (data == null) continue;
+      try {
+        final model = mapToModel(data);
+        final id = getModelId(model);
+        changes.add(
+            (id, change.type == DocumentChangeType.removed ? null : model));
+      } catch (e) {
+        print('Error parsing live change ${change.doc.id} in $collectionName: $e');
+      }
+    }
+    if (changes.isEmpty) return;
+
+    state = mergeChangesById(state, changes, getModelId);
+
+    // Mirror into the Hive offline cache.
+    for (final (id, model) in changes) {
+      final index =
+          box.values.toList().indexWhere((item) => getModelId(item) == id);
+      if (index != -1) await box.deleteAt(index);
+      if (model != null) await box.add(model);
+    }
+  }
+
+  /// Replaces state and the Hive cache with a full set of Firestore docs.
+  Future<void> _replaceAll(
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) async {
+    final List<T> firebaseData = [];
+    for (var doc in docs) {
+      try {
+        firebaseData.add(mapToModel(doc.data()));
+      } catch (e) {
+        print('Error parsing document ${doc.id} in $collectionName: $e');
+      }
+    }
+    if (!mounted) return;
+
+    state = firebaseData;
+    _isLoaded = true;
+    _markFirstLoadDone();
+    AppDiagnosticLogger.write(
+        'Provider load complete: $collectionName; items=${firebaseData.length}');
+
+    AppDiagnosticLogger.write('Replacing Hive cache: $collectionName');
+    await box.clear();
+    for (final model in firebaseData) {
+      await box.add(model);
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 
   // Convert model to Map
@@ -52,6 +167,12 @@ abstract class BaseProvider<T> extends StateNotifier<List<T>> {
   String getModelId(T model);
 
   Future<void> loadData() async {
+    // While live sync is running the data is already current, so screens that
+    // call loadX() on open cost no reads. refresh() still forces a full fetch.
+    if (!_forceFetch && _subscription != null) {
+      await _firstLoad.future;
+      return;
+    }
     if (_isLoading) return; // Prevent concurrent loading
     _isLoading = true;
 
@@ -210,7 +331,12 @@ abstract class BaseProvider<T> extends StateNotifier<List<T>> {
   // Force refresh data from Firebase
   Future<void> refresh() async {
     _isLoaded = false;
-    await loadData();
+    _forceFetch = true;
+    try {
+      await loadData();
+    } finally {
+      _forceFetch = false;
+    }
   }
 
   // Optional: Search functionality

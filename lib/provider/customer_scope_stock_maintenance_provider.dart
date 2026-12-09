@@ -6,22 +6,66 @@ import '../models/customer_scope_stock_maintenance.dart';
 import '../models/store_inward.dart';
 import '../models/quality_inspection.dart';
 import '../models/customer_scope_material_issue_master.dart';
+import '../models/sale_order.dart';
 import 'base_provider.dart';
 
-final customerScopeStockMaintenanceBoxProvider = Provider<Box<CustomerScopeStockMaintenance>>((ref) {
+/// The customer for a BOP job number or its sale-order board number.
+String? customerForBoard(List<SaleOrder> saleOrders, String boardNo) {
+  final board = boardNo.trim();
+  for (final order in saleOrders) {
+    if (order.jobNo.trim() == board) return order.customerName.trim();
+  }
+  for (final order in saleOrders) {
+    if (order.boardNo.trim() == board) return order.customerName.trim();
+  }
+  return null;
+}
+
+Map<String, Set<String>> customerScopeJobCustomersFromGRs(
+  Iterable<StoreInward> grns,
+  String materialCode,
+) {
+  final code = materialCode.trim();
+  if (code.isEmpty) return {};
+
+  final jobsByCustomer = <String, Set<String>>{};
+  for (final grn in grns) {
+    if (!grn.isCustomerScope) continue;
+
+    for (final item in grn.items) {
+      if (item.materialCode.trim() != code || item.acceptedQty <= 0) continue;
+
+      for (final job
+          in item.prJobNumbers.values.expand((jobsByPr) => jobsByPr.values)) {
+        final normalizedJob = job.trim();
+        if (normalizedJob.isNotEmpty && normalizedJob != 'General') {
+          jobsByCustomer
+              .putIfAbsent(normalizedJob, () => <String>{})
+              .add(grn.customerName.trim());
+        }
+      }
+    }
+  }
+  return jobsByCustomer;
+}
+
+final customerScopeStockMaintenanceBoxProvider =
+    Provider<Box<CustomerScopeStockMaintenance>>((ref) {
   throw UnimplementedError();
 });
 
-final customerScopeStockMaintenanceProvider =
-    StateNotifierProvider<CustomerScopeStockMaintenanceNotifier, List<CustomerScopeStockMaintenance>>(
+final customerScopeStockMaintenanceProvider = StateNotifierProvider<
+    CustomerScopeStockMaintenanceNotifier, List<CustomerScopeStockMaintenance>>(
   (ref) => CustomerScopeStockMaintenanceNotifier(
     ref.watch(customerScopeStockMaintenanceBoxProvider),
     ref,
   ),
 );
 
-class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeStockMaintenance> {
-  CustomerScopeStockMaintenanceNotifier(Box<CustomerScopeStockMaintenance> stockBox, Ref ref)
+class CustomerScopeStockMaintenanceNotifier
+    extends BaseProvider<CustomerScopeStockMaintenance> {
+  CustomerScopeStockMaintenanceNotifier(
+      Box<CustomerScopeStockMaintenance> stockBox, Ref ref)
       : super(stockBox, 'customerScopeStockMaintenance');
 
   @override
@@ -111,7 +155,8 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
   }
 
   @override
-  String getModelId(CustomerScopeStockMaintenance stock) => '${stock.customerId}_${stock.materialCode}';
+  String getModelId(CustomerScopeStockMaintenance stock) =>
+      '${stock.customerId}_${stock.materialCode}';
 
   // Backward compatibility methods
   Future<void> loadStock() => loadData();
@@ -124,7 +169,8 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
     // Call parent loadData method
     await super.loadData();
 
-    print('Customer Scope Stock Maintenance State after load: ${state.length} items');
+    print(
+        'Customer Scope Stock Maintenance State after load: ${state.length} items');
     for (var stock in state) {
       print(
           'Stock: ${stock.materialCode} (Customer: ${stock.customerName}) - Current: ${stock.currentStock} - Under Inspection: ${stock.stockUnderInspection}');
@@ -133,16 +179,21 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
   }
 
   // Initialize stock for customer scope material
-  Future<void> initializeStock(CustomerScopeMaterialIssueMaster material, String customerId, String customerName) async {
+  Future<void> initializeStock(CustomerScopeMaterialIssueMaster material,
+      String customerId, String customerName) async {
     try {
-      print('\n=== Initializing Customer Scope Stock for Material ${material.slNo} ===');
+      print(
+          '\n=== Initializing Customer Scope Stock for Material ${material.slNo} ===');
 
       // Check if stock already exists for this customer and material
       final existingStock = state
-          .where((stock) => stock.materialCode == material.slNo && stock.customerId == customerId)
+          .where((stock) =>
+              stock.materialCode == material.slNo &&
+              stock.customerId == customerId)
           .firstOrNull;
       if (existingStock != null) {
-        print('Stock already exists for material ${material.slNo} and customer $customerId');
+        print(
+            'Stock already exists for material ${material.slNo} and customer $customerId');
         return;
       }
 
@@ -169,8 +220,10 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
   }
 
   // Update stock from Customer Scope GRN
-  Future<void> updateStockFromGRN(StoreInward grn, String customerId, String customerName) async {
-    print('\n=== Debug: Starting Customer Scope Stock Update from GRN ${grn.grnNo} ===');
+  Future<void> updateStockFromGRN(
+      StoreInward grn, String customerId, String customerName) async {
+    print(
+        '\n=== Debug: Starting Customer Scope Stock Update from GRN ${grn.grnNo} ===');
     print('GRN Number: ${grn.grnNo}');
     print('Customer: $customerName ($customerId)');
 
@@ -181,9 +234,12 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
 
         // Get or create stock record for this material and customer
         var stock = state.firstWhere(
-          (s) => s.materialCode == grnItem.materialCode && s.customerId == customerId,
+          (s) =>
+              s.materialCode == grnItem.materialCode &&
+              s.customerId == customerId,
           orElse: () {
-            print('Creating new customer scope stock record for ${grnItem.materialCode}');
+            print(
+                'Creating new customer scope stock record for ${grnItem.materialCode}');
             return CustomerScopeStockMaintenance(
               materialCode: grnItem.materialCode,
               materialDescription: grnItem.materialDescription,
@@ -197,8 +253,9 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
         );
 
         // Check if this is a new stock record (not in state yet)
-        bool isNewStock =
-            !state.any((s) => s.materialCode == grnItem.materialCode && s.customerId == customerId);
+        bool isNewStock = !state.any((s) =>
+            s.materialCode == grnItem.materialCode &&
+            s.customerId == customerId);
 
         // Update GRN details
         stock.grnDetails[grn.grnNo] = CustomerScopeGRNDetails(
@@ -217,7 +274,8 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
         double totalUnderInspection = 0.0;
 
         for (var grnDetail in stock.grnDetails.values) {
-          totalCurrentStock += grnDetail.acceptedQuantity - grnDetail.issuedQuantity;
+          totalCurrentStock +=
+              grnDetail.acceptedQuantity - grnDetail.issuedQuantity;
           totalUnderInspection += grnDetail.receivedQuantity -
               (grnDetail.acceptedQuantity + grnDetail.rejectedQuantity);
         }
@@ -243,7 +301,8 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
   }
 
   // Update stock from incoming inspection
-  Future<void> updateStockFromInspection(QualityInspection inspection, String customerId) async {
+  Future<void> updateStockFromInspection(
+      QualityInspection inspection, String customerId) async {
     try {
       print(
           '\n=== Updating Customer Scope Stock from Inspection ${inspection.inspectionNo} ===');
@@ -253,38 +312,43 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
 
         // Find stock for this material and customer
         final stock = state
-            .where((s) => s.materialCode == inspectionItem.materialCode && s.customerId == customerId)
+            .where((s) =>
+                s.materialCode == inspectionItem.materialCode &&
+                s.customerId == customerId)
             .firstOrNull;
 
         if (stock != null) {
-          print('Found customer scope stock record for ${inspectionItem.materialCode}');
+          print(
+              'Found customer scope stock record for ${inspectionItem.materialCode}');
           bool stockUpdated = false;
-          
+
           // Update GRN details with inspection results
           for (var grnEntry in inspectionItem.grnQuantities.entries) {
             final grnNo = grnEntry.key;
             final grnQty = grnEntry.value;
 
             print('Processing GRN: $grnNo, Selected: ${grnQty.isSelected}');
-            print('Accepted: ${grnQty.acceptedQty}, Rejected: ${grnQty.rejectedQty}');
+            print(
+                'Accepted: ${grnQty.acceptedQty}, Rejected: ${grnQty.rejectedQty}');
 
             if (stock.grnDetails.containsKey(grnNo) &&
                 (grnQty.isSelected ?? false)) {
               print('Updating GRN details for $grnNo');
-              
+
               final grnDetail = stock.grnDetails[grnNo];
               if (grnDetail == null) {
                 print('Error: GRN detail is null for $grnNo');
                 continue;
               }
-              
+
               final oldAccepted = grnDetail.acceptedQuantity;
               final oldRejected = grnDetail.rejectedQuantity;
-              
+
               grnDetail.acceptedQuantity = grnQty.acceptedQty;
               grnDetail.rejectedQuantity = grnQty.rejectedQty;
-              
-              print('Updated GRN $grnNo: Accepted $oldAccepted -> ${grnQty.acceptedQty}, Rejected $oldRejected -> ${grnQty.rejectedQty}');
+
+              print(
+                  'Updated GRN $grnNo: Accepted $oldAccepted -> ${grnQty.acceptedQty}, Rejected $oldRejected -> ${grnQty.rejectedQty}');
               stockUpdated = true;
             }
           }
@@ -295,12 +359,14 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
             double totalUnderInspection = 0.0;
 
             for (var grnDetail in stock.grnDetails.values) {
-              totalCurrentStock += grnDetail.acceptedQuantity - grnDetail.issuedQuantity;
+              totalCurrentStock +=
+                  grnDetail.acceptedQuantity - grnDetail.issuedQuantity;
               totalUnderInspection += grnDetail.receivedQuantity -
                   (grnDetail.acceptedQuantity + grnDetail.rejectedQuantity);
             }
 
-            print('Recalculated - Current Stock: $totalCurrentStock, Under Inspection: $totalUnderInspection');
+            print(
+                'Recalculated - Current Stock: $totalCurrentStock, Under Inspection: $totalUnderInspection');
 
             // Update stock quantities
             stock.updateCurrentStock(totalCurrentStock);
@@ -308,15 +374,17 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
 
             // Use BaseProvider's update method to ensure proper persistence
             await update(stock);
-            print('Customer Scope Stock successfully updated and persisted for ${inspectionItem.materialCode}');
+            print(
+                'Customer Scope Stock successfully updated and persisted for ${inspectionItem.materialCode}');
           } else {
             print('No stock updates needed for ${inspectionItem.materialCode}');
           }
         } else {
-          print('Customer Scope Stock not found for material: ${inspectionItem.materialCode}');
+          print(
+              'Customer Scope Stock not found for material: ${inspectionItem.materialCode}');
         }
       }
-      
+
       print('=== Completed Customer Scope Stock Update from Inspection ===');
     } catch (e) {
       print('Error updating customer scope stock from inspection: $e');
@@ -325,11 +393,12 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
   }
 
   // Update stock location
-  Future<void> updateStockLocation(
-      String materialCode, String customerId, String newLocation, String newRack) async {
+  Future<void> updateStockLocation(String materialCode, String customerId,
+      String newLocation, String newRack) async {
     try {
       var stock = state
-          .where((s) => s.materialCode == materialCode && s.customerId == customerId)
+          .where((s) =>
+              s.materialCode == materialCode && s.customerId == customerId)
           .firstOrNull;
       if (stock != null) {
         stock.storageLocation = newLocation;
@@ -357,7 +426,8 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
     return state.where((stock) => stock.customerId == customerId).toList();
   }
 
-  List<CustomerScopeStockMaintenance> getLowStockItems({double threshold = 10.0}) {
+  List<CustomerScopeStockMaintenance> getLowStockItems(
+      {double threshold = 10.0}) {
     return state.where((stock) => stock.currentStock <= threshold).toList();
   }
 
@@ -369,9 +439,12 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
     return state.where((stock) => stock.stockUnderInspection > 0).toList();
   }
 
-  CustomerScopeStockMaintenance? getStockByMaterialAndCustomer(String materialCode, String customerId) {
+  CustomerScopeStockMaintenance? getStockByMaterialAndCustomer(
+      String materialCode, String customerId) {
     return state
-        .where((stock) => stock.materialCode == materialCode && stock.customerId == customerId)
+        .where((stock) =>
+            stock.materialCode == materialCode &&
+            stock.customerId == customerId)
         .firstOrNull;
   }
 
@@ -379,11 +452,52 @@ class CustomerScopeStockMaintenanceNotifier extends BaseProvider<CustomerScopeSt
     return state.fold(0.0, (sum, stock) => sum + stock.totalStockValue);
   }
 
+  /// Stock record for a material, for the board's customer. With no known
+  /// customer it only answers when there is a single record for the material.
+  CustomerScopeStockMaintenance? stockForBoard(
+      String materialCode, String? customerName) {
+    final code = materialCode.trim();
+    final matches = state.where((s) => s.materialCode.trim() == code).toList();
+    if (customerName != null && customerName.isNotEmpty) {
+      return matches
+          .where((s) => s.customerName.trim() == customerName)
+          .firstOrNull;
+    }
+    return matches.length == 1 ? matches.first : null;
+  }
+
+  Future<void> consumeForJob({
+    required String materialCode,
+    required String? customerName,
+    required String jobNo,
+    required String issueNo,
+    required double quantity,
+  }) async {
+    final stock = stockForBoard(materialCode, customerName);
+    if (stock == null) {
+      throw Exception(
+          'No customer scope stock for $materialCode${customerName == null ? '' : ' ($customerName)'}');
+    }
+    stock.issueStockForJob(jobNo, issueNo, quantity);
+    await update(stock);
+  }
+
+  Future<void> restoreForJob({
+    required String materialCode,
+    required String? customerName,
+    required String jobNo,
+    required String issueNo,
+  }) async {
+    final stock = stockForBoard(materialCode, customerName);
+    if (stock == null) return;
+    if (stock.restoreIssue(jobNo, issueNo) > 0) await update(stock);
+  }
+
   Map<String, double> getCustomerWiseStockValue() {
     final customerValues = <String, double>{};
     for (var stock in state) {
-      customerValues[stock.customerId] = (customerValues[stock.customerId] ?? 0.0) +
-          stock.totalStockValue;
+      customerValues[stock.customerId] =
+          (customerValues[stock.customerId] ?? 0.0) + stock.totalStockValue;
     }
     return customerValues;
   }

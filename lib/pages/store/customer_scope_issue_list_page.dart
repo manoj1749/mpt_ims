@@ -264,6 +264,7 @@ class _CustomerScopeIssueListPageState extends ConsumerState<CustomerScopeIssueL
                   builder: (context) => const AddMaterialIssuePage(
                     existingIssue: null,
                     index: null,
+                    customerScope: true,
                   ),
                 ),
               );

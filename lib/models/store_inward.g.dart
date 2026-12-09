@@ -31,13 +31,14 @@ class StoreInwardAdapter extends TypeAdapter<StoreInward> {
       isCustomerScope: fields[12] == null ? false : fields[12] as bool,
       customerId: fields[13] == null ? '' : fields[13] as String,
       customerName: fields[14] == null ? '' : fields[14] as String,
+      supplierDcNo: fields[15] == null ? '' : fields[15] as String,
     ).._status = fields[11] as String?;
   }
 
   @override
   void write(BinaryWriter writer, StoreInward obj) {
     writer
-      ..writeByte(15)
+      ..writeByte(16)
       ..writeByte(0)
       ..write(obj.grnNo)
       ..writeByte(1)
@@ -67,7 +68,9 @@ class StoreInwardAdapter extends TypeAdapter<StoreInward> {
       ..writeByte(13)
       ..write(obj.customerId)
       ..writeByte(14)
-      ..write(obj.customerName);
+      ..write(obj.customerName)
+      ..writeByte(15)
+      ..write(obj.supplierDcNo);
   }
 
   @override

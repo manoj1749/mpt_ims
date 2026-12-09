@@ -199,6 +199,14 @@ class _BopMaterialDetailsPageState
               alignment: PlaceholderAlignment.middle,
               child: GestureDetector(
                 onTap: () {
+                  final lockReason = bopLockReason(ref, bop);
+                  if (lockReason != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(lockReason),
+                      backgroundColor: Colors.orange[800],
+                    ));
+                    return;
+                  }
                   Navigator.push(
                     context,
                     MaterialPageRoute(

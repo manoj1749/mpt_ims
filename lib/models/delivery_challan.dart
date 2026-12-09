@@ -25,6 +25,11 @@ class DeliveryChallanItem extends HiveObject {
   @HiveField(6, defaultValue: 0.0)
   double price;
 
+  @HiveField(7, defaultValue: 'material_master')
+  String materialSource; // 'material_master' (in-house stock) or 'customer_scope'
+
+  bool get isCustomerScope => materialSource == 'customer_scope';
+
   DeliveryChallanItem({
     required this.materialCode,
     required this.materialDescription,
@@ -33,6 +38,7 @@ class DeliveryChallanItem extends HiveObject {
     this.jobNo,
     this.prNo,
     this.price = 0.0,
+    this.materialSource = 'material_master',
   });
 
   DeliveryChallanItem copyWith({
@@ -43,6 +49,7 @@ class DeliveryChallanItem extends HiveObject {
     String? jobNo,
     String? prNo,
     double? price,
+    String? materialSource,
   }) {
     return DeliveryChallanItem(
       materialCode: materialCode ?? this.materialCode,
@@ -52,6 +59,7 @@ class DeliveryChallanItem extends HiveObject {
       jobNo: jobNo ?? this.jobNo,
       prNo: prNo ?? this.prNo,
       price: price ?? this.price,
+      materialSource: materialSource ?? this.materialSource,
     );
   }
 }
@@ -127,6 +135,9 @@ class DeliveryChallan extends HiveObject {
   @HiveField(22, defaultValue: 'outward')
   String internalFlow; // For internal DC: 'inward' or 'outward'
 
+  @HiveField(23, defaultValue: false)
+  bool closesJob; // Regular DC: final dispatch, closes its jobs
+
   DeliveryChallan({
     required this.dcNo,
     required this.dcDate,
@@ -151,6 +162,7 @@ class DeliveryChallan extends HiveObject {
     this.expectedReturnDate,
     this.returnStatus,
     this.internalFlow = 'outward',
+    this.closesJob = false,
   });
 
   DeliveryChallan copyWith({
@@ -177,6 +189,7 @@ class DeliveryChallan extends HiveObject {
     String? expectedReturnDate,
     String? returnStatus,
     String? internalFlow,
+    bool? closesJob,
   }) {
     return DeliveryChallan(
       dcNo: dcNo ?? this.dcNo,
@@ -202,6 +215,7 @@ class DeliveryChallan extends HiveObject {
       expectedReturnDate: expectedReturnDate ?? this.expectedReturnDate,
       returnStatus: returnStatus ?? this.returnStatus,
       internalFlow: internalFlow ?? this.internalFlow,
+      closesJob: closesJob ?? this.closesJob,
     );
   }
 }

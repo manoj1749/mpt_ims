@@ -7,6 +7,7 @@ import '../models/stock_maintenance.dart';
 import '../models/store_inward.dart';
 import '../models/quality_inspection.dart';
 import '../models/material_item.dart';
+import '../utils/job_stock_availability.dart';
 import 'base_provider.dart';
 
 final stockMaintenanceBoxProvider = Provider<Box<StockMaintenance>>((ref) {
@@ -31,7 +32,9 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
 
   StockMaintenance? _getStockByCode(String materialCode) {
     try {
-      return state.firstWhere((s) => s.materialCode == materialCode);
+      // Trimmed: some legacy codes carry a trailing '\r' or space.
+      final code = materialCode.trim();
+      return state.firstWhere((s) => s.materialCode.trim() == code);
     } catch (_) {
       return null;
     }
@@ -53,7 +56,9 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
   double _availableForJobTotal(StockMaintenance stock, String jobNo) {
     double total = 0.0;
     for (final prDetail in stock.prDetails.values) {
-      if (prDetail.jobNo != jobNo) continue;
+      if (normalizeStockJobNo(prDetail.jobNo) != normalizeStockJobNo(jobNo)) {
+        continue;
+      }
       total += _availableForPrBucket(prDetail);
     }
     return total;
@@ -61,8 +66,9 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
 
   List<String> _sourceKeysForJobTotal(StockMaintenance stock, String jobNo) {
     final keys = stock.prDetails.entries
-        .where(
-            (e) => e.value.jobNo == jobNo && _availableForPrBucket(e.value) > 0)
+        .where((e) =>
+            normalizeStockJobNo(e.value.jobNo) == normalizeStockJobNo(jobNo) &&
+            _availableForPrBucket(e.value) > 0)
         .map((e) => e.key)
         .toList();
 
@@ -94,7 +100,7 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
     if (jobDetail == null) return;
     double allocated = 0.0;
     for (final pr in stock.prDetails.values) {
-      if (pr.jobNo == jobNo) {
+      if (normalizeStockJobNo(pr.jobNo) == normalizeStockJobNo(jobNo)) {
         allocated += pr.receivedQuantity;
       }
     }
@@ -139,13 +145,7 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
           'received=${pr.receivedQuantity} issued=${pr.issuedQuantity} '
           'available=${_availableForPrBucket(pr)}');
     }
-    final Map<String, double> result = {};
-    for (final prDetail in stock.prDetails.values) {
-      final avail = _availableForPrBucket(prDetail);
-      if (avail <= 0.0000001) continue;
-      final jobNo = prDetail.jobNo.isEmpty ? 'General' : prDetail.jobNo;
-      result[jobNo] = (result[jobNo] ?? 0.0) + avail;
-    }
+    final result = availableStockByJob(stock.prDetails.values);
     final untracked = _untrackedGeneralAvailable(stock);
     if (untracked > 0) {
       print(
@@ -155,6 +155,24 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
     print('  result: $result');
     return result;
   }
+
+  /// General available stock for one record: the same figure as
+  /// jobWiseAvailability(...)['General'], without its debug logging, for
+  /// listing many materials at once.
+  double generalAvailableFor(StockMaintenance stock) {
+    double general = 0.0;
+    for (final pr in stock.prDetails.values) {
+      if (pr.jobNo.isNotEmpty && pr.jobNo != 'General') continue;
+      final avail = _availableForPrBucket(pr);
+      if (avail > 0.0000001) general += avail;
+    }
+    return general + _untrackedGeneralAvailable(stock);
+  }
+
+  /// Available stock of one record on a board (not General), without the
+  /// debug logging of jobWiseAvailability, for scanning every material.
+  double boardAvailableFor(StockMaintenance stock, String jobNo) =>
+      _availableForJobTotal(stock, jobNo);
 
   double availableStockForJob(String materialCode, String jobNo) {
     return jobWiseAvailability(materialCode)[jobNo] ?? 0.0;
@@ -229,7 +247,11 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
     for (final key in sourceKeys) {
       if (remaining <= 0) break;
       final prDetail = stock.prDetails[key];
-      if (prDetail == null || prDetail.jobNo != fromJobNo) continue;
+      if (prDetail == null ||
+          normalizeStockJobNo(prDetail.jobNo) !=
+              normalizeStockJobNo(fromJobNo)) {
+        continue;
+      }
       final availableInBucket = _availableForPrBucket(prDetail);
       if (availableInBucket <= 0) continue;
 
@@ -261,7 +283,9 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
     for (final entry in stock.prDetails.entries) {
       final key = entry.key;
       final pr = entry.value;
-      if (pr.jobNo != fromJobNo) continue;
+      if (normalizeStockJobNo(pr.jobNo) != normalizeStockJobNo(fromJobNo)) {
+        continue;
+      }
       if (!_isSyntheticTransferKey(key)) continue;
       if (_availableForPrBucket(pr) <= 0.0000001 &&
           pr.issuedQuantity <= 0.0000001) {
@@ -338,6 +362,8 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
             'vendorId': value.vendorId,
             'rate': value.rate,
             'receivedQuantities': value.receivedQuantities,
+            'issuedQuantity': value.issuedQuantity,
+            'issuedQuantities': value.issuedQuantities,
           })),
       'prDetails': stock.prDetails.map((key, value) => MapEntry(key, {
             'prNo': value.prNo,
@@ -352,6 +378,7 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
             'jobNo': value.jobNo,
             'allocatedQuantity': value.allocatedQuantity,
             'consumedQuantity': value.consumedQuantity,
+            'prNo': value.prNo,
           })),
       'vendorDetails': stock.vendorDetails.map((key, value) => MapEntry(key, {
             'vendorId': value.vendorId,
@@ -435,6 +462,12 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
               (value['receivedQuantities'] as Map<String, dynamic>?)?.map(
                     (key, value) =>
                         MapEntry(key, Map<String, double>.from(value as Map)),
+                  ) ??
+                  {},
+          issuedQuantity: (value['issuedQuantity'] as num?)?.toDouble() ?? 0.0,
+          issuedQuantities:
+              (value['issuedQuantities'] as Map<String, dynamic>?)?.map(
+                    (key, value) => MapEntry(key, (value as num).toDouble()),
                   ) ??
                   {},
         );
@@ -976,7 +1009,9 @@ class StockMaintenanceNotifier extends BaseProvider<StockMaintenance> {
     var remaining = quantity;
     final keys = stock.prDetails.entries
         .where((entry) =>
-            entry.value.jobNo == jobNo && entry.value.issuedQuantity > 0)
+            normalizeStockJobNo(entry.value.jobNo) ==
+                normalizeStockJobNo(jobNo) &&
+            entry.value.issuedQuantity > 0)
         .map((entry) => entry.key)
         .toList()
       ..sort((a, b) => b.compareTo(a));

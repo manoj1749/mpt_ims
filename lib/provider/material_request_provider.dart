@@ -10,10 +10,9 @@ final materialRequestBoxProvider = Provider<Box<MaterialRequest>>((ref) {
   return Hive.box<MaterialRequest>('material_requests');
 });
 
-final materialRequestListProvider = Provider<List<MaterialRequest>>((ref) {
-  final box = ref.watch(materialRequestBoxProvider);
-  return box.values.toList();
-});
+// Live list (was a one-time read of the Hive box, so it went stale).
+final materialRequestListProvider = Provider<List<MaterialRequest>>(
+    (ref) => ref.watch(materialRequestProvider));
 
 // StateNotifier provider for backward compatibility
 final materialRequestProvider =

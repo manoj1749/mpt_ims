@@ -4,6 +4,15 @@ import 'package:intl/intl.dart';
 import '../models/sale_order.dart';
 import 'base_provider.dart';
 
+/// jobStatus of a job closed by its final DC: read-only from then on.
+const String closedJobStatus = 'Closed';
+
+/// Board and job numbers of closed jobs, to leave out of every job picker.
+Set<String> closedJobNumbers(List<SaleOrder> orders) => {
+      for (final o in orders)
+        if (o.jobStatus == closedJobStatus) ...[o.boardNo.trim(), o.jobNo.trim()],
+    }..remove('');
+
 final saleOrderBoxProvider = Provider<Box<SaleOrder>>((ref) {
   throw UnimplementedError();
 });
@@ -207,6 +216,47 @@ class SaleOrderNotifier extends BaseProvider<SaleOrder> {
   List<SaleOrder> getOrdersByJobNo(String jobNo) {
     return state.where((order) => order.jobNo == jobNo).toList();
   }
+
+  /// Sale orders for a "job" as DCs, stock and PRs use it (the board number,
+  /// or the job number).
+  List<SaleOrder> _ordersForJob(String job) {
+    final j = job.trim();
+    return state
+        .where((o) => o.boardNo.trim() == j || o.jobNo.trim() == j)
+        .toList();
+  }
+
+  /// Closes (final DC dispatched) or reopens a job. A closed job is
+  /// read-only: it can no longer be picked anywhere.
+  Future<void> setJobClosed(String job, bool closed) async {
+    for (final order in _ordersForJob(job)) {
+      if ((order.jobStatus == closedJobStatus) == closed) continue;
+      await update(_withJobStatus(order, closed ? closedJobStatus : 'In Progress'));
+    }
+  }
+
+  SaleOrder _withJobStatus(SaleOrder order, String status) => SaleOrder(
+        orderNo: order.orderNo,
+        orderDate: order.orderDate,
+        customerName: order.customerName,
+        boardNo: order.boardNo,
+        jobStartDate: order.jobStartDate,
+        targetDate: order.targetDate,
+        endDate: order.endDate,
+        jobNo: order.jobNo,
+        planningStartDate: order.planningStartDate,
+        planningEndDate: order.planningEndDate,
+        actualStartDate: order.actualStartDate,
+        customerRequirementDate: order.customerRequirementDate,
+        customerCommitmentDate: order.customerCommitmentDate,
+        actualCustomerDeliveryDate: order.actualCustomerDeliveryDate,
+        jobStatus: status,
+        jobNotes: order.jobNotes,
+        isCustomerFreeIssueAvailable: order.isCustomerFreeIssueAvailable,
+        customerPoNo: order.customerPoNo,
+        customerPoDate: order.customerPoDate,
+        finalBillValue: order.finalBillValue,
+      );
 
   Future<void> updateBillValueForJob(String jobNo, double billValue) async {
     final orders = getOrdersByJobNo(jobNo);

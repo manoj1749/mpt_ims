@@ -632,7 +632,7 @@ class _AddMaterialRequestPageState
       final quantity = double.tryParse(item.quantityController.text) ?? 0.0;
 
       return MaterialRequestItem(
-        materialCode: item.partNoController.text,
+        materialCode: item.partNoController.text.trim(),
         materialDescription: item.materialController.text,
         unit: item.unitController.text,
         quantity: quantity
@@ -682,7 +682,12 @@ class _AddMaterialRequestPageState
   @override
   Widget build(BuildContext context) {
     final materials = ref.watch(materialListProvider);
-    final saleOrders = ref.watch(saleOrderProvider);
+    // Closed jobs (final DC done) can't take new requests; an edited one keeps its job.
+    final saleOrders = ref
+        .watch(saleOrderProvider)
+        .where((o) =>
+            widget.existingIssue != null || o.jobStatus != closedJobStatus)
+        .toList();
 
     return Scaffold(
       appBar: AppBar(

@@ -627,17 +627,13 @@ class _SaleOrderListPageState extends ConsumerState<SaleOrderListPage> {
                     final order =
                         rendererContext.row.cells['order']?.value as SaleOrder?;
                     if (order != null) {
-                      final result = await Navigator.push(
+                      await Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (context) =>
                               AddEditSaleOrderPage(order: order),
                         ),
                       );
-                      if (result == true) {
-                        // Force refresh the state
-                        ref.invalidate(saleOrderProvider);
-                      }
                     }
                   },
                   borderRadius: BorderRadius.circular(4),
@@ -758,8 +754,6 @@ class _SaleOrderListPageState extends ConsumerState<SaleOrderListPage> {
               onPressed: () {
                 ref.read(saleOrderProvider.notifier).deleteOrder(order);
                 Navigator.of(context).pop();
-                // Force refresh the state
-                ref.invalidate(saleOrderProvider);
               },
               style: TextButton.styleFrom(
                 foregroundColor: Colors.red[400],
@@ -789,16 +783,12 @@ class _SaleOrderListPageState extends ConsumerState<SaleOrderListPage> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () async {
-          final result = await Navigator.push(
+          await Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => const AddEditSaleOrderPage(),
             ),
           );
-          if (result == true) {
-            // Force refresh the state
-            ref.invalidate(saleOrderProvider);
-          }
         },
         child: const Icon(Icons.add),
       ),
@@ -823,16 +813,12 @@ class _SaleOrderListPageState extends ConsumerState<SaleOrderListPage> {
                   const SizedBox(height: 8),
                   FilledButton(
                     onPressed: () async {
-                      final result = await Navigator.push(
+                      await Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => const AddEditSaleOrderPage(),
                         ),
                       );
-                      if (result == true) {
-                        // Force refresh the state
-                        ref.invalidate(saleOrderProvider);
-                      }
                     },
                     child: const Text('Create New Order'),
                   ),

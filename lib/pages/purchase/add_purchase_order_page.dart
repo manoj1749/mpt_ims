@@ -17,6 +17,7 @@ import '../../provider/purchase_request_provider.dart';
 import '../../provider/purchase_order.dart';
 import '../../provider/store_inward_provider.dart';
 import '../../provider/stock_maintenance_provider.dart';
+import '../../provider/sale_order_provider.dart';
 
 import 'package:collection/collection.dart';
 import '../store/select_jobs_dialog.dart';
@@ -28,11 +29,16 @@ class AddPurchaseOrderPage extends ConsumerStatefulWidget {
   final int? index;
   final String? foreClosedPONo;
 
+  /// PR lines (prNo, materialCode) to pre-select, e.g. from "Create PO for
+  /// Selected" in the PR list. Applied each time a supplier is picked.
+  final List<(String, String)>? initialPrLines;
+
   const AddPurchaseOrderPage({
     super.key,
     this.existingPO,
     this.index,
     this.foreClosedPONo,
+    this.initialPrLines,
   });
 
   @override
@@ -197,8 +203,11 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
         .where((pr) => pr.status != 'Completed')
         .toList();
 
+    final closed = closedJobNumbers(ref.read(saleOrderProvider));
     for (var pr in purchaseRequests) {
-      if (pr.jobNo != null && pr.jobNo!.isNotEmpty) {
+      if (pr.jobNo != null &&
+          pr.jobNo!.isNotEmpty &&
+          !closed.contains(pr.jobNo!.trim())) {
         jobNos.add(pr.jobNo!);
       }
     }
@@ -336,7 +345,10 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
       materialPRItems.clear();
     }
 
+    // Closed jobs (final DC done) can't be ordered for.
+    final closed = closedJobNumbers(ref.read(saleOrderProvider));
     for (var pr in purchaseRequests) {
+      if (closed.contains(pr.jobNo?.trim())) continue;
       // Skip if PR's job doesn't match selected jobs
       if (!selectedJobs.contains('All') && !selectedJobs.contains(pr.jobNo)) {
         continue;
@@ -355,7 +367,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
         // Check if the material has a rate for the selected supplier
         final vendorRate = material.getRateForVendor(selectedSupplier!.name);
 
-        if (vendorRate != null) {
+        if (double.tryParse(vendorRate?.purchaseRate ?? '') != null) {
           // Only add if not already present (to avoid duplicates when editing)
           final existingItems = materialPRItems[item.materialCode] ?? [];
           if (!existingItems.any((existing) => existing.prNo == item.prNo)) {
@@ -366,19 +378,99 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
     }
   }
 
+  /// Ticks [AddPurchaseOrderPage.initialPrLines] for the selected supplier with
+  /// their remaining quantity. Returns the lines that could not be selected.
+  List<String> _preselectInitialPrLines() {
+    final lines = widget.initialPrLines;
+    if (lines == null || lines.isEmpty || selectedSupplier == null) return [];
+
+    _updateMaterialPRItems(); // open PR lines that have a rate for this supplier
+    final skipped = <String>[];
+    for (final (prNo, code) in lines) {
+      final prItems = materialPRItems[code];
+      final prItem = prItems?.firstWhereOrNull((i) => i.prNo == prNo);
+      if (prItem == null) {
+        skipped.add('$code ($prNo): no rate for ${selectedSupplier!.name}, '
+            'or already fully ordered');
+        continue;
+      }
+      // Same initial state _buildItemCard creates, then tick this line.
+      if (!selectedPRs.containsKey(code)) {
+        selectedPRs[code] = {
+          for (final i in prItems!) i.prNo: false,
+          'General': false,
+        };
+        prQtyControllers[code] = {
+          for (final i in prItems) i.prNo: TextEditingController(),
+          'General': TextEditingController(),
+        };
+      }
+      final balance = _prBalance(code, prItem);
+      if (balance <= 0) {
+        skipped.add('$code ($prNo): nothing left to order '
+            '(already ordered or covered by transferred stock)');
+        continue;
+      }
+      selectedPRs[code]![prNo] = true;
+      prQtyControllers[code]![prNo]!.text = balance.toString();
+    }
+    return skipped;
+  }
+
+  /// Still to be ordered on a PR line: need − ordered on other POs − stock
+  /// already transferred into the PR's board (Stock Transfer page or PO page).
+  double _prBalance(String materialCode, PRItem prItem) {
+    final need = double.tryParse(prItem.quantity) ?? 0.0;
+    final ordered = prItem.orderedQuantities.entries
+        .where((e) => e.key != widget.existingPO?.poNo)
+        .fold(0.0, (sum, e) => sum + e.value);
+    final jobNo = ref
+        .read(purchaseRequestListProvider)
+        .firstWhereOrNull((pr) => pr.prNo == prItem.prNo)
+        ?.jobNo;
+    double transferredIn = 0.0;
+    final stock = ref
+        .read(stockMaintenanceProvider.notifier)
+        .getStockForMaterial(materialCode);
+    if (stock != null &&
+        jobNo != null &&
+        jobNo.isNotEmpty &&
+        jobNo != 'General') {
+      for (final entry in stock.prDetails.entries) {
+        if (entry.value.jobNo == jobNo && entry.key.contains('|XFER|')) {
+          transferredIn += entry.value.receivedQuantity;
+        }
+      }
+    }
+    final balance = need - ordered - transferredIn;
+    return balance > 0 ? balance : 0.0;
+  }
+
+  void _showSkippedPrLines(List<String> skipped) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('${skipped.length} selected line(s) not added'),
+        content: SingleChildScrollView(child: Text(skipped.join('\n'))),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   POItem _createPOItem(MaterialItem material, List<PRItem> prItems) {
     // Get the vendor rate for the selected supplier
     final vendorRate = material.getRateForVendor(selectedSupplier!.name);
 
-    // Base purchase rate from Material Master
-    double costPerUnit = 0.0;
-
-    if (vendorRate != null) {
-      costPerUnit = double.parse(vendorRate.purchaseRate);
-    } else {
-      // If no rate found, throw exception to show error
+    final parsedCostPerUnit = double.tryParse(vendorRate?.purchaseRate ?? '');
+    if (parsedCostPerUnit == null) {
       throw Exception('Rate not set for ${selectedSupplier!.name}');
     }
+    double costPerUnit = parsedCostPerUnit;
 
     // If editing, prefer amended price from UI controller when available
     if (widget.existingPO != null) {
@@ -1042,7 +1134,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                       child: Checkbox(
                                         value: ((showGeneralStock[
                                                         material.partNo] ??
-                                                    false)
+                                                    true)
                                                 ? (selectedPRs[material.partNo]
                                                         ?['General'] ==
                                                     true)
@@ -1060,7 +1152,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                             final allSelected =
                                                 ((showGeneralStock[material
                                                                 .partNo] ??
-                                                            false)
+                                                            true)
                                                         ? (selectedPRs[material
                                                                     .partNo]
                                                                 ?['General'] ==
@@ -1078,7 +1170,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                             // Update General Stock only if visible
                                             if (showGeneralStock[
                                                     material.partNo] ??
-                                                false) {
+                                                true) {
                                               selectedPRs[material.partNo]![
                                                   'General'] = newValue;
                                               if (newValue) {
@@ -1099,19 +1191,8 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
 
                                               // Update quantity
                                               if (newValue) {
-                                                final totalQty = double.parse(
-                                                    prItem.quantity);
-                                                final orderedQty = prItem
-                                                    .orderedQuantities.entries
-                                                    .where((e) =>
-                                                        e.key !=
-                                                        widget.existingPO?.poNo)
-                                                    .fold(
-                                                        0.0,
-                                                        (sum, e) =>
-                                                            sum + e.value);
-                                                final remainingQty =
-                                                    totalQty - orderedQty;
+                                                final remainingQty = _prBalance(
+                                                    material.partNo, prItem);
 
                                                 prQtyControllers[
                                                                 material
@@ -1148,7 +1229,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                                   color: textColor)),
                                           if (!(showGeneralStock[
                                                   material.partNo] ??
-                                              false)) ...[
+                                              true)) ...[
                                             const SizedBox(width: 6),
                                             IconButton(
                                               icon: const Icon(
@@ -1270,7 +1351,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                             },
                             children: [
                               // Add General Stock row first (conditionally shown)
-                              if (showGeneralStock[material.partNo] ?? false)
+                              if (showGeneralStock[material.partNo] ?? true)
                                 TableRow(
                                   children: [
                                     // Checkbox
@@ -1504,7 +1585,9 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                     .where(
                                         (e) => e.key != widget.existingPO?.poNo)
                                     .fold(0.0, (sum, e) => sum + e.value);
-                                final remainingQty = totalQty - orderedQty;
+                                // Need − ordered − stock already transferred in.
+                                final remainingQty =
+                                    _prBalance(material.partNo, prItem);
 
                                 // Get the parent PR to access its job number
                                 final parentPR = ref
@@ -1527,19 +1610,16 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                             (sum, p) =>
                                                 sum + p.availableQuantity);
 
+                                // All stock on this board, including transfers
+                                // made from the Stock Transfer page.
                                 final boardAvailable = stock == null
                                     ? 0.0
-                                    : stock.prDetails.entries.where((e) {
-                                        final key = e.key;
-                                        final p = e.value;
-                                        if (p.jobNo != jobNo) return false;
-                                        return key == prItem.prNo ||
-                                            key.startsWith(
-                                                '${prItem.prNo}|XFER|$jobNo|');
-                                      }).fold(
-                                        0.0,
-                                        (sum, e) =>
-                                            sum + e.value.availableQuantity);
+                                    : stock.prDetails.values
+                                        .where((p) => p.jobNo == jobNo)
+                                        .fold(
+                                            0.0,
+                                            (sum, p) =>
+                                                sum + p.availableQuantity);
 
                                 final isInExistingPO = widget.existingPO?.items
                                         .any((item) => item.prDetails
@@ -1799,7 +1879,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
               },
             ),
             // Add General Stock button (only show if not already visible)
-            if (!(showGeneralStock[material.partNo] ?? false)) ...[
+            if (!(showGeneralStock[material.partNo] ?? true)) ...[
               const SizedBox.shrink(),
             ],
           ],
@@ -1813,6 +1893,42 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
 
     final materials = ref.read(materialListProvider);
     bool hasItems = false;
+
+    // A PR line may only take its balance; anything extra goes on General.
+    final overBalance = <String>[];
+    for (final entry in materialPRItems.entries) {
+      for (final prItem in entry.value) {
+        if (selectedPRs[entry.key]?[prItem.prNo] != true) continue;
+        final qty = double.tryParse(
+                prQtyControllers[entry.key]?[prItem.prNo]?.text ?? '') ??
+            0.0;
+        final balance = _prBalance(entry.key, prItem);
+        if (qty > balance + 0.0001) {
+          overBalance.add('${entry.key} (${prItem.prNo}): ordering '
+              '${qty.toStringAsFixed(2)}, balance ${balance.toStringAsFixed(2)}');
+        }
+      }
+    }
+    if (overBalance.isNotEmpty) {
+      showDialog(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Order quantity above PR balance'),
+          content: SingleChildScrollView(
+            child: Text('${overBalance.join('\n')}\n\n'
+                'Reduce these to the balance, and put any extra quantity on '
+                'the General Stock row.'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
 
     final updatedPOItems = <POItem>[];
     final missingRateMaterials = <String>[];
@@ -2269,6 +2385,7 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                                 ))
                             .toList(),
                         onChanged: (val) {
+                          List<String> skipped = [];
                           setState(() {
                             selectedSupplier = val;
                             selectedPRs.clear();
@@ -2276,7 +2393,11 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                             selectedJobs = [
                               'All'
                             ]; // Reset job filter when supplier changes
+                            skipped = _preselectInitialPrLines();
                           });
+                          if (skipped.isNotEmpty) {
+                            _showSkippedPrLines(skipped);
+                          }
                         },
                         dropdownSearchData: DropdownSearchData(
                           searchController: _supplierSearchController,
@@ -2572,16 +2693,13 @@ class _AddPurchaseOrderPageState extends ConsumerState<AddPurchaseOrderPage> {
                           // Get the vendor rate for this material; fallback to existing PO item cost when missing
                           final vendorRate =
                               material.getRateForVendor(selectedSupplier!.name);
-                          double costPerUnit;
-                          if (vendorRate != null) {
-                            costPerUnit = double.parse(vendorRate.purchaseRate);
-                          } else {
-                            final existingItem = poItems.firstWhereOrNull(
-                                (i) => i.materialCode == material.partNo);
-                            costPerUnit = double.tryParse(
-                                    existingItem?.costPerUnit ?? '') ??
-                                0.0;
-                          }
+                          final existingItem = poItems.firstWhereOrNull(
+                              (i) => i.materialCode == material.partNo);
+                          final costPerUnit =
+                              double.tryParse(vendorRate?.purchaseRate ?? '') ??
+                                  double.tryParse(
+                                      existingItem?.costPerUnit ?? '') ??
+                                  0.0;
 
                           // Calculate total for general stock
                           if (entry.value['General'] == true) {

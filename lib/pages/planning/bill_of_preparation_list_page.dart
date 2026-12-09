@@ -5,6 +5,8 @@ import '../../models/bill_of_preparation.dart';
 import '../../models/material_item.dart';
 import '../../provider/bill_of_preparation_provider.dart';
 import '../../provider/material_provider.dart';
+import '../../provider/purchase_order.dart';
+import '../../provider/purchase_request_provider.dart';
 import '../../widgets/pluto_grid_configuration.dart';
 import 'add_bill_of_preparation_page.dart';
 import 'bop_material_details_page.dart';
@@ -20,6 +22,63 @@ class BillOfPreparationListPage extends ConsumerStatefulWidget {
 class _BillOfPreparationListPageState
     extends ConsumerState<BillOfPreparationListPage> {
   PlutoGridStateManager? stateManager;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _cleanUpLeftoverPrs());
+  }
+
+  /// True (after telling the user why) when a PO already locks this BOP.
+  bool _blockIfLocked(BillOfPreparation bop) {
+    final reason = bopLockReason(ref, bop);
+    if (reason == null) return false;
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('BOP is locked'),
+        content: Text(reason),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    return true;
+  }
+
+  /// Removes PRs left behind by BOPs deleted before deletion cleaned them up.
+  Future<void> _cleanUpLeftoverPrs() async {
+    // Wait for the first live load of each list (no extra reads).
+    await Future.wait([
+      ref.read(billOfPreparationProvider.notifier).loadData(),
+      ref.read(purchaseRequestListProvider.notifier).loadData(),
+      ref.read(purchaseOrderListProvider.notifier).loadData(),
+    ]);
+    if (!mounted) return;
+    final kept = await cleanUpOrphanBopPrs(ref);
+    if (!mounted || kept.isEmpty) return;
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leftover BOP PRs kept for review'),
+        content: SingleChildScrollView(
+          child: Text(
+            'These PRs belong to BOPs that no longer exist, but a PO uses them, '
+            'so they were not deleted:\n\n${kept.join('\n')}',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
 
   List<PlutoColumn> _buildBasicColumns() {
     return [
@@ -106,6 +165,7 @@ class _BillOfPreparationListPageState
                 onTap: () {
                   final index = rendererContext.row.cells['index']!.value as int;
                   final bop = ref.read(billOfPreparationProvider)[index];
+                  if (_blockIfLocked(bop)) return;
                   Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -126,6 +186,7 @@ class _BillOfPreparationListPageState
                 onTap: () {
                   final index = rendererContext.row.cells['index']!.value as int;
                   final bop = ref.read(billOfPreparationProvider)[index];
+                  if (_blockIfLocked(bop)) return;
                   _showDeleteDialog(bop);
                 },
                 child: const Padding(

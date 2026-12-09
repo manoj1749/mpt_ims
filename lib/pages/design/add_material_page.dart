@@ -394,7 +394,11 @@ class _AddMaterialPageState extends ConsumerState<AddMaterialPage> {
         // Normalize fields that must be uppercase
         final normalizedDescription =
             (_controllers['description']!.text).toUpperCase();
-        final normalizedPartNo = (_controllers['partNo']!.text).toUpperCase();
+        // Trim only on create: partNo is the Firestore doc ID, so trimming an
+        // existing code on edit would orphan its document and stock record.
+        final rawPartNo = _controllers['partNo']!.text;
+        final normalizedPartNo =
+            (widget.index == null ? rawPartNo.trim() : rawPartNo).toUpperCase();
         _controllers['description']!.text = normalizedDescription;
         _controllers['partNo']!.text = normalizedPartNo;
 
@@ -445,9 +449,6 @@ class _AddMaterialPageState extends ConsumerState<AddMaterialPage> {
           item.slNo = newSlNo;
           await notifier.addMaterial(item);
         }
-
-        // Ensure the material list is refreshed
-        ref.invalidate(materialListProvider);
 
         if (mounted) {
           // Pop back to material master page

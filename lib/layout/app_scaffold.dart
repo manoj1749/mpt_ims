@@ -10,6 +10,7 @@ import 'package:mpt_ims/pages/accounts/supplier_master.dart';
 import 'package:mpt_ims/pages/accounts/service_supplier_master.dart';
 import 'package:mpt_ims/pages/accounts/inventory_classification_page.dart';
 import 'package:mpt_ims/pages/accounts/service_master_page.dart';
+import 'package:mpt_ims/pages/accounts/invoice_receipt_page.dart';
 import 'package:mpt_ims/pages/design/material_master.dart';
 import 'package:mpt_ims/pages/hr/employee_list_page.dart';
 import 'package:mpt_ims/pages/login_page.dart';
@@ -246,6 +247,8 @@ class _AppScaffoldState extends State<AppScaffold> {
         return const MaterialReturnDeliveryChallanListPage();
       case 'Invoice Generation':
         return const InvoiceGenerationPage();
+      case 'Invoice receipt':
+        return const InvoiceReceiptPage();
       case 'Customer Scope Material Issue Master':
         return const CustomerScopeMaterialIssueMasterPage();
       default:

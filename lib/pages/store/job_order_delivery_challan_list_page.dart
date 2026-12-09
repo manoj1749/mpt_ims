@@ -78,59 +78,59 @@ class _JobOrderDeliveryChallanListPageState
         width: 150,
       ),
       PlutoColumn(
-        title: 'Items',
-        field: 'items',
+        title: 'Item Code',
+        field: 'itemCode',
         type: PlutoColumnType.text(),
         enableEditingMode: false,
-        width: 350,
-        renderer: (rendererContext) {
-          final dc = deliveryChallans.firstWhere(
-            (dc) => dc.dcNo == rendererContext.row.cells['dcNo']!.value,
-          );
-          return Container(
-            constraints: const BoxConstraints(maxHeight: 200),
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: dc.items.map((item) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 4.0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${item.materialCode}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '${item.materialDescription}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey,
-                            ),
-                          ),
-                          Text(
-                            'Qty: ${item.quantity} ${item.unit}${item.jobNo != null ? ' | Job: ${item.jobNo}' : ''}',
-                            style: const TextStyle(
-                              fontSize: 10,
-                            ),
-                          ),
-                          const Divider(height: 4),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ),
-          );
-        },
+        width: 120,
+      ),
+      PlutoColumn(
+        title: 'Item Description',
+        field: 'itemDescription',
+        type: PlutoColumnType.text(),
+        enableEditingMode: false,
+        width: 250,
+      ),
+      PlutoColumn(
+        title: 'Job No',
+        field: 'jobNo',
+        type: PlutoColumnType.text(),
+        enableEditingMode: false,
+        width: 100,
+      ),
+      PlutoColumn(
+        title: 'Quantity',
+        field: 'quantity',
+        type: PlutoColumnType.text(),
+        enableEditingMode: false,
+        width: 100,
+      ),
+      PlutoColumn(
+        title: 'Unit Price',
+        field: 'unitPrice',
+        type: PlutoColumnType.text(),
+        enableEditingMode: false,
+        width: 100,
+        titleTextAlign: PlutoColumnTextAlign.right,
+        textAlign: PlutoColumnTextAlign.right,
+      ),
+      PlutoColumn(
+        title: 'Item Total',
+        field: 'totalPrice',
+        type: PlutoColumnType.text(),
+        enableEditingMode: false,
+        width: 100,
+        titleTextAlign: PlutoColumnTextAlign.right,
+        textAlign: PlutoColumnTextAlign.right,
+      ),
+      PlutoColumn(
+        title: 'DC Total',
+        field: 'dcTotalPrice',
+        type: PlutoColumnType.text(),
+        enableEditingMode: false,
+        width: 100,
+        titleTextAlign: PlutoColumnTextAlign.right,
+        textAlign: PlutoColumnTextAlign.right,
       ),
       PlutoColumn(
         title: 'Actions',
@@ -212,19 +212,32 @@ class _JobOrderDeliveryChallanListPageState
       ),
     ];
 
-    final rows = deliveryChallans.map((dc) {
-      return PlutoRow(cells: {
-        'dcNo': PlutoCell(value: dc.dcNo),
-        'date': PlutoCell(value: dc.dcDate),
-        'vendor': PlutoCell(value: dc.vendorName),
-        'gstin': PlutoCell(value: dc.vendorGstin ?? ''),
-        'email': PlutoCell(value: dc.vendorEmail ?? ''),
-        'returnable': PlutoCell(value: dc.isReturnable ? 'Yes' : 'No'),
-        'note': PlutoCell(value: dc.note ?? ''),
-        'items': PlutoCell(value: dc.dcNo),
-        'actions': PlutoCell(value: dc),
-      });
-    }).toList();
+    // One row per item, with the DC-level fields repeated on each.
+    final rows = [
+      for (final dc in deliveryChallans)
+        for (final item in dc.items)
+          PlutoRow(cells: {
+            'dcNo': PlutoCell(value: dc.dcNo),
+            'date': PlutoCell(value: dc.dcDate),
+            'vendor': PlutoCell(value: dc.vendorName),
+            'gstin': PlutoCell(value: dc.vendorGstin ?? ''),
+            'email': PlutoCell(value: dc.vendorEmail ?? ''),
+            'returnable': PlutoCell(value: dc.isReturnable ? 'Yes' : 'No'),
+            'note': PlutoCell(value: dc.note ?? ''),
+            'itemCode': PlutoCell(value: item.materialCode),
+            'itemDescription': PlutoCell(value: item.materialDescription),
+            'jobNo': PlutoCell(value: item.jobNo ?? ''),
+            'quantity': PlutoCell(value: '${item.quantity} ${item.unit}'),
+            'unitPrice': PlutoCell(value: '₹${item.price.toStringAsFixed(2)}'),
+            'totalPrice': PlutoCell(
+                value: (item.quantity * item.price).toStringAsFixed(2)),
+            'dcTotalPrice': PlutoCell(
+                value: dc.items
+                    .fold<double>(0.0, (sum, i) => sum + i.price * i.quantity)
+                    .toStringAsFixed(2)),
+            'actions': PlutoCell(value: dc),
+          }),
+    ];
 
     return Scaffold(
       appBar: AppBar(

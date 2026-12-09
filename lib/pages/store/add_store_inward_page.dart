@@ -34,6 +34,7 @@ class _AddStoreInwardPageState extends ConsumerState<AddStoreInwardPage> {
   final _formKey = GlobalKey<FormState>();
   final _grnDateController = TextEditingController();
   final _invoiceNoController = TextEditingController();
+  final _supplierDcNoController = TextEditingController();
   final _invoiceDateController = TextEditingController();
   final _invoiceAmountController = TextEditingController();
   final _receivedByController = TextEditingController();
@@ -76,6 +77,7 @@ class _AddStoreInwardPageState extends ConsumerState<AddStoreInwardPage> {
           .firstWhere((s) => s.name == widget.existingGR!.supplierName);
       _grnDateController.text = widget.existingGR!.grnDate;
       _invoiceNoController.text = widget.existingGR!.invoiceNo;
+      _supplierDcNoController.text = widget.existingGR!.supplierDcNo;
       _invoiceDateController.text = widget.existingGR!.invoiceDate;
       _invoiceAmountController.text =
           widget.existingGR!.invoiceAmount.toStringAsFixed(2);
@@ -110,6 +112,7 @@ class _AddStoreInwardPageState extends ConsumerState<AddStoreInwardPage> {
   void dispose() {
     _grnDateController.dispose();
     _invoiceNoController.dispose();
+    _supplierDcNoController.dispose();
     _invoiceDateController.dispose();
     _invoiceAmountController.dispose();
     _receivedByController.dispose();
@@ -1088,6 +1091,7 @@ class _AddStoreInwardPageState extends ConsumerState<AddStoreInwardPage> {
         poNo: poNos.join(', '), // Join all PO numbers
         poDate: '', // Multiple dates possible
         invoiceNo: _invoiceNoController.text,
+        supplierDcNo: _supplierDcNoController.text.trim(),
         invoiceDate: _invoiceDateController.text,
         invoiceAmount:
             StoreInward.parseInvoiceAmount(_invoiceAmountController.text),
@@ -1398,6 +1402,16 @@ class _AddStoreInwardPageState extends ConsumerState<AddStoreInwardPage> {
                             }
                             return null;
                           },
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _supplierDcNoController,
+                          decoration: const InputDecoration(
+                            labelText: 'Supplier DC No',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 16),

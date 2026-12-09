@@ -24,13 +24,15 @@ class DeliveryChallanItemAdapter extends TypeAdapter<DeliveryChallanItem> {
       jobNo: fields[4] as String?,
       prNo: fields[5] as String?,
       price: fields[6] == null ? 0.0 : fields[6] as double,
+      materialSource:
+          fields[7] == null ? 'material_master' : fields[7] as String,
     );
   }
 
   @override
   void write(BinaryWriter writer, DeliveryChallanItem obj) {
     writer
-      ..writeByte(7)
+      ..writeByte(8)
       ..writeByte(0)
       ..write(obj.materialCode)
       ..writeByte(1)
@@ -44,7 +46,9 @@ class DeliveryChallanItemAdapter extends TypeAdapter<DeliveryChallanItem> {
       ..writeByte(5)
       ..write(obj.prNo)
       ..writeByte(6)
-      ..write(obj.price);
+      ..write(obj.price)
+      ..writeByte(7)
+      ..write(obj.materialSource);
   }
 
   @override
@@ -92,13 +96,14 @@ class DeliveryChallanAdapter extends TypeAdapter<DeliveryChallan> {
       expectedReturnDate: fields[20] == null ? '' : fields[20] as String?,
       returnStatus: fields[21] == null ? '' : fields[21] as String?,
       internalFlow: fields[22] == null ? 'outward' : fields[22] as String,
+      closesJob: fields[23] == null ? false : fields[23] as bool,
     );
   }
 
   @override
   void write(BinaryWriter writer, DeliveryChallan obj) {
     writer
-      ..writeByte(23)
+      ..writeByte(24)
       ..writeByte(0)
       ..write(obj.dcNo)
       ..writeByte(1)
@@ -144,7 +149,9 @@ class DeliveryChallanAdapter extends TypeAdapter<DeliveryChallan> {
       ..writeByte(21)
       ..write(obj.returnStatus)
       ..writeByte(22)
-      ..write(obj.internalFlow);
+      ..write(obj.internalFlow)
+      ..writeByte(23)
+      ..write(obj.closesJob);
   }
 
   @override

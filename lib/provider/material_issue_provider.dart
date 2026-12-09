@@ -2,6 +2,7 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
+import 'dart:math' as math;
 import '../models/material_request.dart';
 import '../models/material_issue.dart';
 import '../models/material_issue_item.dart';
@@ -9,6 +10,7 @@ import '../models/stock_maintenance.dart';
 import 'base_provider.dart';
 import 'stock_maintenance_provider.dart';
 import 'material_request_provider.dart';
+import '../utils/job_stock_availability.dart';
 
 final materialIssueBoxProvider = Provider<Box<MaterialIssue>>((ref) {
   return Hive.box<MaterialIssue>('material_issues');
@@ -99,12 +101,15 @@ class MaterialIssueNotifier extends BaseProvider<MaterialIssue> {
   @override
   String getModelId(MaterialIssue issue) => issue.issueNo;
 
-  // Override add method to update stock after issue
+  // Override add method to update stock after issue.
+  // [skipStockMrNos]: MR lines whose stock is deducted elsewhere (customer
+  // scope direct issues come out of customer scope stock instead).
   @override
-  Future<void> add(MaterialIssue issue) async {
+  Future<void> add(MaterialIssue issue,
+      {Set<String> skipStockMrNos = const {}}) async {
     await super.add(issue);
     // Update stock after material issue is created
-    await updateStockAfterIssue(issue);
+    await updateStockAfterIssue(issue, skipStockMrNos: skipStockMrNos);
     // Update material request status
     await updateMaterialRequestStatus(issue);
   }
@@ -112,7 +117,9 @@ class MaterialIssueNotifier extends BaseProvider<MaterialIssue> {
   // Backward compatibility methods
   Future<void> loadMaterialIssues() => loadData();
   Future<void> addIssue(MaterialIssue issue) => add(issue);
-  Future<void> createMaterialIssue(MaterialIssue issue) => add(issue);
+  Future<void> createMaterialIssue(MaterialIssue issue,
+          {Set<String> skipStockMrNos = const {}}) =>
+      add(issue, skipStockMrNos: skipStockMrNos);
   Future<void> updateIssue(MaterialIssue issue) => update(issue);
   Future<void> updateMaterialIssue(MaterialIssue issue) => update(issue);
   Future<bool> deleteIssue(MaterialIssue issue) => delete(issue);
@@ -184,7 +191,8 @@ class MaterialIssueNotifier extends BaseProvider<MaterialIssue> {
   }
 
   // Stock management methods
-  Future<void> updateStockAfterIssue(MaterialIssue issue) async {
+  Future<void> updateStockAfterIssue(MaterialIssue issue,
+      {Set<String> skipStockMrNos = const {}}) async {
     print('\n=== Updating Stock After Material Issue ===');
     print('Issue No: ${issue.issueNo}');
 
@@ -202,6 +210,7 @@ class MaterialIssueNotifier extends BaseProvider<MaterialIssue> {
       for (var stock in stockItems) {
         // Use proper stock tracking for each job
         for (var mrDetail in item.mrDetails.values) {
+          if (skipStockMrNos.contains(mrDetail.mrNo)) continue;
           final jobNo = mrDetail.jobNo;
           final issueQty = mrDetail.quantity;
 
@@ -215,6 +224,21 @@ class MaterialIssueNotifier extends BaseProvider<MaterialIssue> {
             print('Error issuing stock for job $jobNo: $e');
             // Fallback to simple stock update if proper tracking fails
             if (stock.currentStock >= issueQty) {
+              // Also drain the job's PR buckets (e.g. stock-transfer buckets,
+              // which have no PO/GRN chain) so job-wise availability drops.
+              var remaining = issueQty;
+              for (final pr in stock.prDetails.values) {
+                if (remaining <= 0) break;
+                if (normalizeStockJobNo(pr.jobNo) !=
+                    normalizeStockJobNo(jobNo)) {
+                  continue;
+                }
+                final take = math.min(
+                    pr.receivedQuantity - pr.issuedQuantity, remaining);
+                if (take <= 0) continue;
+                pr.issuedQuantity += take;
+                remaining -= take;
+              }
               stock.currentStock -= issueQty;
               if (stock.jobDetails.containsKey(jobNo)) {
                 stock.jobDetails[jobNo]!.consumedQuantity += issueQty;

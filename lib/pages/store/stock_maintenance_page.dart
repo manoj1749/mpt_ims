@@ -9,7 +9,6 @@ import 'package:mpt_ims/models/stock_maintenance.dart';
 import 'package:mpt_ims/provider/stock_maintenance_provider.dart';
 import 'package:pluto_grid/pluto_grid.dart';
 import 'package:mpt_ims/widgets/pluto_grid_configuration.dart';
-import 'package:dropdown_button2/dropdown_button2.dart';
 
 class StockMaintenancePage extends ConsumerStatefulWidget {
   const StockMaintenancePage({super.key});
@@ -22,11 +21,9 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
   PlutoGridStateManager? stateManager;
   
   // Search functionality
-  String _searchMode = 'all'; // 'all', 'part', 'supplier'
-  String _searchQuery = '';
-  List<String> _availablePartNumbers = [];
-  List<String> _availableSuppliers = [];
-  List<StockMaintenance> _filteredStocks = [];
+  String _searchMode = 'all'; // 'all', 'part', 'description', 'supplier'
+  final TextEditingController _searchController = TextEditingController();
+  String get _searchQuery => _searchController.text.trim();
 
   String _selectedStatus = 'All';
   double? _fromQty;
@@ -36,8 +33,6 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
 
   int _gridRebuildToken = 0;
   Timer? _refreshDebounce;
-
-  final TextEditingController _dropdownSearchController = TextEditingController();
 
   @override
   void initState() {
@@ -69,7 +64,6 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
       } else {
         print('stock_maintenance box not open yet');
       }
-      _initializeSearchData();
     });
   }
 
@@ -78,7 +72,7 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
     _refreshDebounce?.cancel();
     _fromQtyController?.dispose();
     _toQtyController?.dispose();
-    _dropdownSearchController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -92,12 +86,26 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
     });
   }
 
-  List<StockMaintenance> _applyAllFilters() {
-    final baseStocks = _searchMode == 'all'
-        ? ref.read(stockMaintenanceProvider)
-        : _filteredStocks;
+  List<StockMaintenance> _applyAllFilters(List<StockMaintenance> allStocks) {
+    Iterable<StockMaintenance> result = allStocks;
 
-    Iterable<StockMaintenance> result = baseStocks;
+    // Text search (case-insensitive substring) for the selected mode
+    final query = _searchQuery.toLowerCase();
+    if (_searchMode != 'all' && query.isNotEmpty) {
+      result = result.where((s) {
+        switch (_searchMode) {
+          case 'part':
+            return s.materialCode.toLowerCase().contains(query);
+          case 'description':
+            return s.materialDescription.toLowerCase().contains(query);
+          case 'supplier':
+            return s.vendorDetails.values
+                .any((v) => v.vendorName.toLowerCase().contains(query));
+          default:
+            return true;
+        }
+      });
+    }
 
     // Status-like filter
     switch (_selectedStatus) {
@@ -128,124 +136,13 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
     return result.toList();
   }
 
-  void _initializeSearchData() {
-    final stocks = ref.read(stockMaintenanceProvider);
-    _availablePartNumbers = stocks.map((s) => s.materialCode).toSet().toList()..sort();
-    _availableSuppliers = stocks.expand((s) => s.vendorDetails.values.map((v) => v.vendorName)).toSet().toList()..sort();
-    _filteredStocks = stocks;
-  }
-
-  void _performSearch(String query) {
-    setState(() {
-      _searchQuery = query;
-      final allStocks = ref.read(stockMaintenanceProvider);
-      
-      if (_searchMode == 'all' || query.isEmpty) {
-        _filteredStocks = allStocks;
-      } else if (_searchMode == 'part') {
-        // Search by part number
-        _filteredStocks = allStocks.where((stock) => 
-          stock.materialCode.toLowerCase().contains(query.toLowerCase()) ||
-          stock.materialDescription.toLowerCase().contains(query.toLowerCase())
-        ).toList();
-      } else if (_searchMode == 'supplier') {
-        // Search by supplier - show all stocks that have this supplier
-        _filteredStocks = allStocks.where((stock) =>
-          stock.vendorDetails.values.any((vendor) => 
-            vendor.vendorName.toLowerCase().contains(query.toLowerCase())
-          )
-        ).toList();
-      }
-    });
-
-    // PlutoGrid does not automatically rebuild its internal rows when the widget rebuilds.
-    // Explicitly refresh so the table reflects the filtered results.
-    _scheduleGridRefresh();
-  }
-
-  Widget _buildSearchBar() {
-    Widget buildSearchableDropdown(List<String> options) {
-      return DropdownButtonHideUnderline(
-        child: DropdownButton2<String>(
-          isExpanded: true,
-          hint: Text(
-            _searchMode == 'part' ? 'Select Part Number' : 'Select Supplier',
-            style: const TextStyle(color: Colors.white70),
-            overflow: TextOverflow.ellipsis,
-          ),
-          items: options
-              .map((item) => DropdownMenuItem<String>(
-                    value: item,
-                    child: Text(
-                      item,
-                      style: const TextStyle(color: Colors.white),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ))
-              .toList(),
-          value: _searchQuery.isEmpty ? null : _searchQuery,
-          onChanged: (value) {
-            if (value == null) return;
-            _performSearch(value);
-          },
-          buttonStyleData: ButtonStyleData(
-            height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: Colors.grey[800],
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: Colors.grey[600]!),
-            ),
-          ),
-          dropdownStyleData: DropdownStyleData(
-            maxHeight: 320,
-            decoration: BoxDecoration(
-              color: Colors.grey[850],
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          dropdownSearchData: DropdownSearchData(
-            searchController: _dropdownSearchController,
-            searchInnerWidgetHeight: 56,
-            searchInnerWidget: Container(
-              height: 56,
-              padding: const EdgeInsets.all(8),
-              child: TextField(
-                controller: _dropdownSearchController,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  hintText: 'Search...',
-                  hintStyle: const TextStyle(color: Colors.white54),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(6),
-                    borderSide: BorderSide(color: Colors.grey[600]!),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(6),
-                    borderSide: const BorderSide(color: Colors.blue),
-                  ),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                ),
-              ),
-            ),
-            searchMatchFn: (item, searchValue) {
-              return (item.value ?? '')
-                  .toLowerCase()
-                  .contains(searchValue.toLowerCase());
-            },
-          ),
-          onMenuStateChange: (isOpen) {
-            if (!isOpen) {
-              _dropdownSearchController.clear();
-            }
-          },
-        ),
-      );
-    }
+  Widget _buildSearchBar(int resultCount) {
+    const modes = ['all', 'part', 'description', 'supplier'];
+    const hints = {
+      'part': 'Type part number',
+      'description': 'Type description',
+      'supplier': 'Type supplier name',
+    };
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -259,17 +156,17 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
               const Text('Search Mode:', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               const SizedBox(width: 16),
               ToggleButtons(
-                isSelected: [_searchMode == 'all', _searchMode == 'part', _searchMode == 'supplier'],
+                isSelected: modes.map((m) => _searchMode == m).toList(),
                 onPressed: (index) {
                   setState(() {
-                    _searchMode = ['all', 'part', 'supplier'][index];
-                    _searchQuery = '';
-                    _performSearch('');
+                    _searchMode = modes[index];
+                    _searchController.clear();
                   });
                 },
                 children: const [
                   Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Text('All')),
                   Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Text('Part Number')),
+                  Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Text('Description')),
                   Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Text('Supplier')),
                 ],
                 borderColor: Colors.grey[600],
@@ -283,33 +180,40 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
           const SizedBox(height: 16),
           // Search input
           if (_searchMode != 'all') ...[
-            Row(
-              children: [
-                Expanded(
-                  child: buildSearchableDropdown(
-                    _searchMode == 'part'
-                        ? _availablePartNumbers
-                        : _availableSuppliers,
-                  ),
+            TextField(
+              controller: _searchController,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: hints[_searchMode],
+                hintStyle: const TextStyle(color: Colors.white54),
+                prefixIcon: const Icon(Icons.search, color: Colors.white70),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear, color: Colors.white),
+                        onPressed: () => setState(_searchController.clear),
+                        tooltip: 'Clear search',
+                      ),
+                filled: true,
+                fillColor: Colors.grey[800],
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: BorderSide(color: Colors.grey[600]!),
                 ),
-                if (_searchQuery.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  IconButton(
-                    icon: const Icon(Icons.clear, color: Colors.white),
-                    onPressed: () {
-                      _performSearch('');
-                    },
-                    tooltip: 'Clear search',
-                  ),
-                ],
-              ],
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: Colors.blue),
+                ),
+              ),
+              onChanged: (_) => setState(() {}),
             ),
           ],
           // Results summary
           if (_searchMode != 'all' && _searchQuery.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              'Found ${_filteredStocks.length} result${_filteredStocks.length != 1 ? 's' : ''} for "${_searchQuery}"',
+              'Found $resultCount result${resultCount != 1 ? 's' : ''} for "$_searchQuery"',
               style: const TextStyle(color: Colors.white70, fontSize: 14),
             ),
           ],
@@ -618,7 +522,7 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
         .getStockForMaterial(materialCode);
     if (stock == null) return;
 
-    if (_searchMode == 'supplier') {
+    if (_searchMode == 'supplier' && _searchQuery.isNotEmpty) {
       // For supplier search, show part number details with stock price by job number
       _showSupplierPartDetails(context, stock);
     } else {
@@ -654,7 +558,9 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
               ),
               const SizedBox(height: 16),
               Text('Part Number: ${stock.materialCode}', style: Theme.of(context).textTheme.titleMedium),
-              Text('Supplier: ${_searchQuery}', style: Theme.of(context).textTheme.titleSmall),
+              Text(
+                  'Supplier: ${stock.vendorDetails.values.map((v) => v.vendorName).where((n) => n.toLowerCase().contains(_searchQuery.toLowerCase())).toSet().join(', ')}',
+                  style: Theme.of(context).textTheme.titleSmall),
               const SizedBox(height: 16),
               Expanded(
                 child: _buildStockPriceByJobNumber(stock),
@@ -821,13 +727,19 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
 
   @override
   Widget build(BuildContext context) {
-    // Ensure search data stays up to date as provider changes
-    final allStocks = ref.watch(stockMaintenanceProvider);
-    if (_searchMode == 'all') {
-      _filteredStocks = allStocks;
-    }
-
-    final displayStocks = _applyAllFilters();
+    // Filter the live provider data on every build so results never go stale.
+    final displayStocks = _applyAllFilters(ref.watch(stockMaintenanceProvider));
+    final columns = _getColumns();
+    final rows = _buildRows(displayStocks);
+    // PlutoGrid ignores new rows unless its key changes, so key it on the
+    // visible content (and column set) as well as the manual refresh token.
+    final gridKey = Object.hash(
+      _gridRebuildToken,
+      columns.length,
+      Object.hashAll(rows.expand((r) => r.cells.entries
+          .where((e) => e.key != 'actions')
+          .map((e) => e.value.value))),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -853,14 +765,7 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
 
                 if (!mounted) return;
 
-                _initializeSearchData();
                 _scheduleGridRefresh();
-
-                if (stateManager != null) {
-                  final refreshedStocks = _applyAllFilters();
-                  stateManager!.removeAllRows();
-                  stateManager!.appendRows(_buildRows(refreshedStocks));
-                }
 
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -887,12 +792,12 @@ class StockMaintenancePageState extends ConsumerState<StockMaintenancePage> {
       ),
       body: Column(
         children: [
-          _buildSearchBar(),
+          _buildSearchBar(displayStocks.length),
           Expanded(
             child: PlutoGrid(
-              key: ValueKey(_gridRebuildToken),
-              columns: _getColumns(),
-              rows: _buildRows(displayStocks),
+              key: ValueKey(gridKey),
+              columns: columns,
+              rows: rows,
               onLoaded: (event) => stateManager = event.stateManager,
               configuration: PlutoGridConfigurations.darkMode(),
             ),
@@ -941,26 +846,27 @@ class _StockDetailsViewState extends State<StockDetailsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Stock Details - ${widget.stock.materialDescription}',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-          ],
+        Text(
+          'Stock Details - ${widget.stock.materialDescription}',
+          style: Theme.of(context).textTheme.titleLarge,
         ),
         Text(
           'Code: ${widget.stock.materialCode} | Unit: ${widget.stock.unit}',
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 16),
-        // For part number search, show job-wise view by default
-        if (widget.searchMode == 'part') ...[
-          _buildJobWiseStockView(),
-        ] else ...[
-          _buildSummaryView(),
-        ],
+        Expanded(
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildDistributionView(),
+                const SizedBox(height: 16),
+                _buildHistorySections(),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
         Align(
           alignment: Alignment.bottomRight,
@@ -973,510 +879,162 @@ class _StockDetailsViewState extends State<StockDetailsView> {
     );
   }
 
-  Widget _buildJobWiseStockView() {
-    // Create a map to store aggregated quantities by job
-    Map<String, Map<String, double>> jobTotals = {};
+  String _qty(double value) =>
+      '${value.toStringAsFixed(2)} ${widget.stock.unit}';
 
-    // Initialize with all job numbers
-    Set<String> allJobNumbers = {};
-    for (var entry in widget.stock.prDetails.entries) {
-      final jobNo = entry.value.jobNo.isEmpty ? 'General' : entry.value.jobNo;
-      allJobNumbers.add(jobNo);
-      jobTotals[jobNo] = {
-        'received': 0.0,
-        'issued': 0.0,
-        'pendingDelivery': 0.0,
-      };
+  /// Stock per job from the PR buckets: the same data that decides available
+  /// stock for DCs and transfers, so these numbers match what those allow.
+  Widget _buildDistributionView() {
+    final stock = widget.stock;
+    final byJob = <String, List<MapEntry<String, StockPRDetails>>>{};
+    double trackedAvailable = 0.0;
+    for (final entry in stock.prDetails.entries) {
+      final job = entry.value.jobNo.isEmpty ? 'General' : entry.value.jobNo;
+      byJob.putIfAbsent(job, () => []).add(entry);
+      trackedAvailable +=
+          entry.value.receivedQuantity - entry.value.issuedQuantity;
     }
-    allJobNumbers.addAll(widget.stock.jobDetails.keys);
+    // Stock not yet in any bucket (inward DCs, direct GRNs) counts as General,
+    // matching StockMaintenanceNotifier.jobWiseAvailability.
+    final untracked = stock.currentStock - trackedAvailable;
+    final untrackedGeneral = untracked > 0.0000001 ? untracked : 0.0;
+    if (untrackedGeneral > 0) byJob.putIfAbsent('General', () => []);
 
-    // Calculate totals from GRN details
-    for (var grnEntry in widget.stock.grnDetails.entries) {
-      final grnNo = grnEntry.key;
-      final grnDetail = grnEntry.value;
-      
-      // Find PO that contains this GRN
-      StockPODetails? poDetail;
-      for (var poEntry in widget.stock.poDetails.entries) {
-        if (poEntry.value.receivedQuantities.containsKey(grnNo)) {
-          poDetail = poEntry.value;
-          break;
-        }
-      }
-      
-      if (poDetail != null) {
-        final prQuantities = poDetail.receivedQuantities[grnNo] ?? {};
-        for (var prEntry in prQuantities.entries) {
-          final prNo = prEntry.key;
-          final qty = prEntry.value;
-          final jobNo = widget.stock.prDetails[prNo]?.jobNo ?? 'General';
-          jobTotals.putIfAbsent(jobNo,
-              () => {'received': 0.0, 'issued': 0.0, 'pendingDelivery': 0.0});
-          if (grnDetail.acceptedQuantity > 0) {
-            // Only count accepted quantities
-            jobTotals[jobNo]!['received'] =
-                (jobTotals[jobNo]!['received'] ?? 0.0) + qty;
-          }
-        }
-      }
-    }
+    final jobs = byJob.keys.toList()
+      ..sort((a, b) => a == 'General'
+          ? -1
+          : b == 'General'
+              ? 1
+              : a.compareTo(b));
 
-    // Add issued quantities and pending deliveries
-    for (var jobEntry in widget.stock.jobDetails.entries) {
-      final jobNo = jobEntry.key;
-      jobTotals.putIfAbsent(jobNo, () => {'received': 0.0, 'issued': 0.0});
-      jobTotals[jobNo]!['issued'] = jobEntry.value.consumedQuantity;
-    }
-
-    return Expanded(
-      child: SingleChildScrollView(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Stock Distribution by Job Number',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Divider(),
-                ...jobTotals.entries.map((jobEntry) {
-                  final jobNo = jobEntry.key;
-                  final totals = jobEntry.value;
-                  final received = totals['received'] ?? 0.0;
-                  final issued = totals['issued'] ?? 0.0;
-                  final pendingDelivery = totals['pendingDelivery'] ?? 0.0;
-
-                  // Skip this job if no activity
-                  if (received <= 0 && issued <= 0 && pendingDelivery <= 0) {
-                    return const SizedBox.shrink();
-                  }
-
-                  return ExpansionTile(
-                    title: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Job: $jobNo',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            Text(
-                              'Available: ${(received - issued).toStringAsFixed(2)} ${widget.stock.unit}',
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Padding(
-                          padding: const EdgeInsets.only(left: 16.0),
-                          child: Column(
-                            children: [
-                              Wrap(
-                                spacing: 24,
-                                runSpacing: 4,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text('Total Received:'),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                          '${received.toStringAsFixed(2)} ${widget.stock.unit}'),
-                                    ],
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text('Total Issued:'),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                          '${issued.toStringAsFixed(2)} ${widget.stock.unit}'),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              if (pendingDelivery > 0)
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text('Pending Delivery:'),
-                                    Text(
-                                        '${pendingDelivery.toStringAsFixed(2)} ${widget.stock.unit}',
-                                        style: const TextStyle(
-                                            color: Colors.orange)),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    children: [
-                      // Show detailed PR and GR information for this job
-                      ..._buildJobDetailedInfo(jobNo),
-                    ],
-                  );
-                }),
-              ],
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Stock Distribution by Job Number',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _buildJobDetailedInfo(String jobNo) {
-    List<Widget> widgets = [];
-    
-    // Group GRNs by job number
-    Map<String, List<String>> jobGRNs = {};
-    
-    for (var grnEntry in widget.stock.grnDetails.entries) {
-      final grnNo = grnEntry.key;
-      final grn = grnEntry.value;
-      
-      // Find PRs associated with this GRN that belong to the job
-      for (var poEntry in widget.stock.poDetails.entries) {
-        if (poEntry.value.receivedQuantities.containsKey(grnNo)) {
-          final prQtys = poEntry.value.receivedQuantities[grnNo]!;
-          for (var prNo in prQtys.keys) {
-            final prDetail = widget.stock.prDetails[prNo];
-            if (prDetail != null) {
-              final prJobNo = prDetail.jobNo.isEmpty ? 'General' : prDetail.jobNo;
-              if (prJobNo == jobNo) {
-                jobGRNs.putIfAbsent(grnNo, () => []);
-                if (!jobGRNs[grnNo]!.contains(prNo)) {
-                  jobGRNs[grnNo]!.add(prNo);
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    
-    // Build detailed widgets for each GRN in this job
-    for (var grnEntry in jobGRNs.entries) {
-      final grnNo = grnEntry.key;
-      final prNos = grnEntry.value;
-      final grn = widget.stock.grnDetails[grnNo]!;
-      
-      // Find supplier name
-      String supplierName = 'Unknown';
-      for (var poEntry in widget.stock.poDetails.entries) {
-        if (poEntry.value.vendorId == grn.vendorId) {
-          supplierName = poEntry.value.vendorId; // This is actually vendor ID, we might need to map to name
-          break;
-        }
-      }
-      
-      widgets.add(
-        Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'GR: $grnNo | Supplier: $supplierName | Date: ${grn.grnDate}',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 14),
-                  ),
-                  const SizedBox(height: 8),
-                  ...prNos.map((prNo) {
-                    final prDetail = widget.stock.prDetails[prNo];
-                    final prQty = widget.stock.poDetails.values
-                        .expand((po) {
-                          final receivedQtys = po.receivedQuantities[grnNo];
-                          return receivedQtys?.entries ?? <MapEntry<String, double>>[];
-                        })
-                        .firstWhere((entry) => entry.key == prNo, orElse: () => MapEntry('', 0.0))
-                        .value;
-                    final issuedQty = grn.issuedQuantities[prNo] ?? 0.0;
-                    
-                    return Padding(
-                      padding: const EdgeInsets.only(left: 16.0, top: 4.0),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('PR: $prNo'),
-                          Text('Received: ${prQty.toStringAsFixed(2)} | Issued: ${issuedQty.toStringAsFixed(2)} | Available: ${(prQty - issuedQty).toStringAsFixed(2)} ${widget.stock.unit}'),
-                        ],
-                      ),
-                    );
-                  }),
-                  const Divider(),
-                ],
+            const SizedBox(height: 8),
+            Text('Current stock: ${_qty(stock.currentStock)}'),
+            const Divider(),
+            if (jobs.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(8.0),
+                child: Text('No stock movements recorded.'),
               ),
-            ),
-          ),
-        ),
-      );
-    }
-    
-    return widgets;
-  }
-
-  Widget _buildSummaryView() {
-    // Create a map to store aggregated quantities by job
-    Map<String, Map<String, double>> jobTotals = {};
-
-    // Initialize with all job numbers
-    Set<String> allJobNumbers = {};
-    for (var entry in widget.stock.prDetails.entries) {
-      final jobNo = entry.value.jobNo.isEmpty ? 'General' : entry.value.jobNo;
-      allJobNumbers.add(jobNo);
-      jobTotals[jobNo] = {
-        'received': 0.0,
-        'issued': 0.0,
-        'pendingDelivery': 0.0,
-      };
-    }
-    allJobNumbers.addAll(widget.stock.jobDetails.keys);
-
-    // Calculate totals from GRN details
-    for (var grnEntry in widget.stock.grnDetails.entries) {
-      final grnNo = grnEntry.key;
-      final grnDetail = grnEntry.value;
-      
-      // Find PO that contains this GRN
-      StockPODetails? poDetail;
-      for (var poEntry in widget.stock.poDetails.entries) {
-        if (poEntry.value.receivedQuantities.containsKey(grnNo)) {
-          poDetail = poEntry.value;
-          break;
-        }
-      }
-      
-      if (poDetail != null) {
-        final prQuantities = poDetail.receivedQuantities[grnNo] ?? {};
-        for (var prEntry in prQuantities.entries) {
-          final prNo = prEntry.key;
-          final qty = prEntry.value;
-          final jobNo = widget.stock.prDetails[prNo]?.jobNo ?? 'General';
-          jobTotals.putIfAbsent(jobNo,
-              () => {'received': 0.0, 'issued': 0.0, 'pendingDelivery': 0.0});
-          if (grnDetail.acceptedQuantity > 0) {
-            // Only count accepted quantities
-            jobTotals[jobNo]!['received'] =
-                (jobTotals[jobNo]!['received'] ?? 0.0) + qty;
-          }
-        }
-      }
-    }
-
-    // Add issued quantities and pending deliveries
-    for (var jobEntry in widget.stock.jobDetails.entries) {
-      final jobNo = jobEntry.key;
-      jobTotals.putIfAbsent(jobNo, () => {'received': 0.0, 'issued': 0.0});
-      jobTotals[jobNo]!['issued'] = jobEntry.value.consumedQuantity;
-    }
-
-    // Now group PRs by job number
-    Map<String, List<MapEntry<String, StockPRDetails>>> jobWiseStock = {};
-    for (var jobNo in allJobNumbers) {
-      jobWiseStock[jobNo] = widget.stock.prDetails.entries
-          .where((entry) =>
-              entry.value.jobNo == jobNo ||
-              (jobNo == 'General' && entry.value.jobNo.isEmpty))
-          .toList();
-    }
-
-    return Expanded(
-      child: SingleChildScrollView(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Stock Distribution',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Divider(),
-                ...jobTotals.entries.map((jobEntry) {
-                  final jobNo = jobEntry.key;
-                  final totals = jobEntry.value;
-                  final received = totals['received'] ?? 0.0;
-                  final issued = totals['issued'] ?? 0.0;
-                  final pendingDelivery = totals['pendingDelivery'] ?? 0.0;
-
-                  // Skip this job if no activity
-                  if (received <= 0 && issued <= 0 && pendingDelivery <= 0) {
-                    return const SizedBox.shrink();
-                  }
-
-                  return ExpansionTile(
-                    title: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Job: $jobNo',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            Text(
-                              'Available: ${(received - issued).toStringAsFixed(2)} ${widget.stock.unit}',
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Padding(
-                          padding: const EdgeInsets.only(left: 16.0),
-                          child: Column(
-                            children: [
-                              Wrap(
-                                spacing: 24,
-                                runSpacing: 4,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text('Total Received:'),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                          '${received.toStringAsFixed(2)} ${widget.stock.unit}'),
-                                    ],
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Text('Total Issued:'),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                          '${issued.toStringAsFixed(2)} ${widget.stock.unit}'),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              if (pendingDelivery > 0)
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text('Pending Delivery:'),
-                                    Text(
-                                        '${pendingDelivery.toStringAsFixed(2)} ${widget.stock.unit}',
-                                        style: const TextStyle(
-                                            color: Colors.orange)),
-                                  ],
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    children: [
-                      // Show PR details for this job
-                      ...widget.stock.prDetails.entries
-                          .where((prEntry) =>
-                              (prEntry.value.jobNo == jobNo) ||
-                              (jobNo == 'General' &&
-                                  prEntry.value.jobNo.isEmpty))
-                          .map((prEntry) {
-                        final prNo = prEntry.key;
-                        final pr = prEntry.value;
-
-                        // Find vendor details from PO
-                        String vendorName = '';
-                        for (var poDetail in widget.stock.poDetails.entries) {
-                          for (var grnQtys
-                              in poDetail.value.receivedQuantities.values) {
-                            if (grnQtys.containsKey(prNo)) {
-                              vendorName = poDetail.value.vendorId;
-                              break;
-                            }
-                          }
-                          if (vendorName.isNotEmpty) break;
-                        }
-
-                        return Padding(
-                          padding: const EdgeInsets.all(16.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'PR: $prNo | Vendor: $vendorName',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold),
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.only(left: 16.0),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Text('Received:'),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                            '${pr.receivedQuantity.toStringAsFixed(2)} ${widget.stock.unit}'),
-                                      ],
-                                    ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Text('Issued:'),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                            '${pr.issuedQuantity.toStringAsFixed(2)} ${widget.stock.unit}'),
-                                      ],
-                                    ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Text('Available:'),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                            '${(pr.receivedQuantity - pr.issuedQuantity).toStringAsFixed(2)} ${widget.stock.unit}'),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const Divider(),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ],
-                  );
-                }),
-              ],
-            ),
-          ),
+            for (final job in jobs)
+              _buildJobTile(
+                  job, byJob[job]!, job == 'General' ? untrackedGeneral : 0.0),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildDetailedView() {
-    return Expanded(
-      child: SingleChildScrollView(
-        child: _buildStockHistoryView(),
+  Widget _buildJobTile(String job,
+      List<MapEntry<String, StockPRDetails>> buckets, double untracked) {
+    double received = untracked;
+    double issued = 0.0;
+    for (final bucket in buckets) {
+      received += bucket.value.receivedQuantity;
+      issued += bucket.value.issuedQuantity;
+    }
+    return ExpansionTile(
+      title: Row(
+        children: [
+          Expanded(
+            child: Text('Job: $job',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          Text('Available: ${_qty(received - issued)}'),
+        ],
+      ),
+      subtitle: Text('Received: ${_qty(received)}    Issued: ${_qty(issued)}'),
+      childrenPadding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+      children: [
+        if (untracked > 0)
+          _bucketRow('Not linked to a PR (inward DCs / direct receipts)',
+              null, untracked, 0.0),
+        for (final bucket in buckets)
+          _bucketRow(_bucketLabel(bucket.key), bucket.value.prDate,
+              bucket.value.receivedQuantity, bucket.value.issuedQuantity),
+      ],
+    );
+  }
+
+  String _bucketLabel(String key) {
+    if (key.contains('|XFER|')) {
+      final origin = key.split('|XFER|').first;
+      return origin == 'General'
+          ? 'Transfer in from General'
+          : 'Transfer in (stock from PR $origin)';
+    }
+    return key == 'General' ? 'General pool' : 'PR: $key';
+  }
+
+  Widget _bucketRow(
+      String label, String? date, double received, double issued) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4.0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(date == null || date.isEmpty ? label : '$label · $date'),
+          ),
+          Text(
+              'Received: ${_qty(received)} | Issued: ${_qty(issued)} | Available: ${_qty(received - issued)}'),
+        ],
       ),
     );
+  }
+
+  /// Receipt / internal DC history plus the recorded stock transfers.
+  Widget _buildHistorySections() {
+    final transfers = widget.stock.transferHistory.reversed.toList();
+    const heading = TextStyle(fontSize: 18, fontWeight: FontWeight.bold);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('Receipts & Internal DCs', style: heading),
+        const SizedBox(height: 8),
+        if (widget.stock.grnDetails.isEmpty)
+          const Text('No receipts recorded.')
+        else
+          _buildStockHistoryView(),
+        const SizedBox(height: 16),
+        const Text('Stock Transfers', style: heading),
+        const SizedBox(height: 8),
+        if (transfers.isEmpty) const Text('No transfers recorded.'),
+        for (final transfer in transfers)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.swap_horiz),
+            title: Text(
+                '${transfer.fromJobNo} → ${transfer.toJobNo}: ${_qty(transfer.quantity)}'),
+            subtitle:
+                Text(transfer.dateTime.replaceFirst('T', ' ').split('.').first),
+          ),
+      ],
+    );
+  }
+
+  /// Synthetic GRN keys written by internal DCs: IDCIN-<dcNo>-<code>.
+  String _grnLabel(String grnNo) {
+    final suffix = '-${widget.stock.materialCode}';
+    String dcNo(String prefix) {
+      final rest = grnNo.substring(prefix.length);
+      return rest.endsWith(suffix)
+          ? rest.substring(0, rest.length - suffix.length)
+          : rest;
+    }
+
+    if (grnNo.startsWith('IDCIN-')) return 'Inward DC: ${dcNo('IDCIN-')}';
+    if (grnNo.startsWith('IDCOUT-')) return 'Outward DC: ${dcNo('IDCOUT-')}';
+    return 'GRN: $grnNo';
   }
 
   Widget _buildStockHistoryView() {
@@ -1568,7 +1126,7 @@ class _StockDetailsViewState extends State<StockDetailsView> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('GRN: $grnNo'),
+                            Text(_grnLabel(grnNo)),
                             Text(
                               'Date: ${grn.grnDate}',
                               style: Theme.of(context).textTheme.bodySmall,

@@ -26,6 +26,9 @@ class _AddJobDeliveryChallanPageState
   late String _selectedDate;
   List<DeliveryChallanItem> _items = [];
   final _jobSearchController = TextEditingController();
+  // Final dispatch: moves each job's remaining stock to General and closes
+  // the job. Untick for a partial dispatch.
+  bool _closesJob = true;
 
   @override
   void initState() {
@@ -86,7 +89,10 @@ class _AddJobDeliveryChallanPageState
   }
 
   void _addJobItem() {
-    final saleOrders = ref.read(saleOrderProvider);
+    final allOrders = ref.read(saleOrderProvider);
+    // Closed jobs (final DC already made) are read-only.
+    final saleOrders =
+        allOrders.where((o) => o.jobStatus != closedJobStatus).toList();
 
     if (saleOrders.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -217,6 +223,7 @@ class _AddJobDeliveryChallanPageState
         siteAddress: customerAddress.isNotEmpty ? customerAddress : null,
         expectedReturnDate: null,
         internalFlow: 'outward',
+        closesJob: _closesJob,
       );
 
       try {
@@ -458,7 +465,19 @@ class _AddJobDeliveryChallanPageState
                   ),
                   maxLines: 3,
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Final dispatch – close job'),
+                  subtitle: const Text(
+                      'Moves the remaining stock of each job on this DC to '
+                      'General and closes the job (read-only). Untick for a '
+                      'partial dispatch.'),
+                  value: _closesJob,
+                  onChanged: (value) =>
+                      setState(() => _closesJob = value ?? false),
+                ),
+                const SizedBox(height: 16),
 
                 // Job Items Section
                 Row(

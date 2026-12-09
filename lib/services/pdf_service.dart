@@ -65,6 +65,33 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
   static Map<String, String> get _companyConfig =>
       useMagnetPowerTech ? magnetPowerTech : aimantIndustries;
 
+  /// Pages are added as content needs them. The pdf package still requires a
+  /// cap (default 20) as a guard against a widget that can never fit; this is
+  /// set far above any real document.
+  static const int _maxPdfPages = 1000;
+
+  /// A bordered table as separate row widgets, each drawing the outer
+  /// left/right border, so MultiPage can carry it across as many pages as
+  /// needed. Use the result directly in the MultiPage list (spread it).
+  static List<pw.Widget> _flowingTable(List<pw.Widget> rows) {
+    const side = pw.BorderSide(color: PdfColors.black, width: 1);
+    return [
+      for (var i = 0; i < rows.length; i++)
+        pw.Container(
+          decoration: pw.BoxDecoration(
+            border: pw.Border(
+                left: side, right: side, top: i == 0 ? side : pw.BorderSide.none),
+          ),
+          child: rows[i],
+        ),
+      // Closing bottom edge of the table box
+      pw.Container(
+        height: 0,
+        decoration: const pw.BoxDecoration(border: pw.Border(top: side)),
+      ),
+    ];
+  }
+
   static Future<Uint8List> generatePurchaseOrderPDF(
     PurchaseOrder purchaseOrder,
     Supplier supplier,
@@ -90,45 +117,41 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     pdf.addPage(
       pw.MultiPage(
         pageFormat: _getPageFormat(),
-        maxPages: 2,
+        maxPages: _maxPdfPages,
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         build: (pw.Context context) => [
-          pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              // Header with company details
-              _buildHeader(companyName, companyAddress, companyGSTN,
-                  companyMobile, companyEmail, logoImage, font, fontBold),
+          // Header with company details
+          _buildHeader(companyName, companyAddress, companyGSTN,
+              companyMobile, companyEmail, logoImage, font, fontBold),
 
-              pw.SizedBox(height: 20),
+          pw.SizedBox(height: 20),
 
-              // Purchase Order title and details
-              _buildPOHeader(purchaseOrder, font, fontBold),
+          // Purchase Order title and details
+          _buildPOHeader(purchaseOrder, font, fontBold),
 
-              pw.SizedBox(height: 20),
+          pw.SizedBox(height: 20),
 
-              // Supplier details section
-              _buildSupplierDetails(supplier, purchaseOrder, font, fontBold),
+          // Supplier details section
+          _buildSupplierDetails(supplier, purchaseOrder, font, fontBold),
 
-              pw.SizedBox(height: 20),
+          pw.SizedBox(height: 20),
 
-              // Items table
-              _buildItemsTable(purchaseOrder, font, fontBold),
+          // Items table, one widget per row so it can break across pages
+          ..._buildItemsTable(purchaseOrder, font, fontBold),
 
-              pw.SizedBox(height: 20),
+          pw.SizedBox(height: 20),
 
-              // Totals section
-              _buildTotalsSection(purchaseOrder, font, fontBold),
+          // Totals section
+          _buildTotalsSection(purchaseOrder, font, fontBold),
 
-              pw.SizedBox(height: 20),
+          pw.SizedBox(height: 20),
 
-              // Amendment comparison section (if PO has amendments)
-              if (purchaseOrder.hasAmendments)
-                _buildAmendmentComparisonSection(purchaseOrder, font, fontBold),
+          // Amendment comparison section (if PO has amendments)
+          if (purchaseOrder.hasAmendments)
+            _buildAmendmentComparisonSection(purchaseOrder, font, fontBold),
 
-              // Terms and conditions
-              // _buildTermsAndConditions(supplier, font, fontBold),
-            ],
-          ),
+          // Terms and conditions
+          // _buildTermsAndConditions(supplier, font, fontBold),
         ],
       ),
     );
@@ -491,14 +514,9 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     );
   }
 
-  static pw.Widget _buildItemsTable(
+  static List<pw.Widget> _buildItemsTable(
       PurchaseOrder purchaseOrder, pw.Font font, pw.Font fontBold) {
-    return pw.Container(
-      decoration: pw.BoxDecoration(
-        border: pw.Border.all(color: PdfColors.black, width: 1),
-      ),
-      child: pw.Column(
-        children: [
+    return _flowingTable([
           // Table header
           pw.Container(
             decoration: const pw.BoxDecoration(
@@ -617,10 +635,8 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
             }
 
             return widgets;
-          }).toList(),
-        ],
-      ),
-    );
+          }),
+    ]);
   }
 
   static pw.Widget _buildTableCell(String text,
@@ -1096,11 +1112,9 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     pdf.addPage(
       pw.MultiPage(
         pageFormat: _getPageFormat(),
-        // maxPages: 2,
+        maxPages: _maxPdfPages,
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         build: (pw.Context context) => [
-          pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
               // Header with company details
               _buildHeader(companyName, companyAddress, companyGSTN,
                   companyMobile, companyEmail, logoImage, font, fontBold),
@@ -1119,7 +1133,7 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
               pw.SizedBox(height: 20),
 
               // Items table
-              _buildDCItemsTable(
+              ..._buildDCItemsTable(
                   deliveryChallan, font, fontBold, materials, supplier),
 
               pw.SizedBox(height: 20),
@@ -1140,8 +1154,6 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
               // Terms and conditions
               // _buildInvoiceTermsAndConditions(
               //     supplier, deliveryChallan, font, fontBold),
-            ],
-          ),
         ],
       ),
     );
@@ -1176,11 +1188,9 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     pdf.addPage(
       pw.MultiPage(
         pageFormat: _getPageFormat(),
-        maxPages: 2,
+        maxPages: _maxPdfPages,
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         build: (pw.Context context) => [
-          pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
               // Header with company details
               _buildHeader(companyName, companyAddress, companyGSTN,
                   companyMobile, companyEmail, logoImage, font, fontBold),
@@ -1199,7 +1209,7 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
               pw.SizedBox(height: 20),
 
               // Items table
-              _buildDCItemsTable(
+              ..._buildDCItemsTable(
                   deliveryChallan, font, fontBold, materials, supplier),
 
               pw.SizedBox(height: 20),
@@ -1220,8 +1230,6 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
               // Terms and conditions
               // _buildDCTermsAndConditions(
               //     supplier, deliveryChallan, font, fontBold),
-            ],
-          ),
         ],
       ),
     );
@@ -1609,18 +1617,13 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     );
   }
 
-  static pw.Widget _buildDCItemsTable(
+  static List<pw.Widget> _buildDCItemsTable(
       DeliveryChallan deliveryChallan,
       pw.Font font,
       pw.Font fontBold,
       List<dynamic>? materials,
       Supplier supplier) {
-    return pw.Container(
-      decoration: pw.BoxDecoration(
-        border: pw.Border.all(color: PdfColors.black, width: 1),
-      ),
-      child: pw.Column(
-        children: [
+    return _flowingTable([
           // Table header
           pw.Container(
             decoration: const pw.BoxDecoration(
@@ -1812,10 +1815,8 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
                 ],
               ),
             );
-          }).toList(),
-        ],
-      ),
-    );
+          }),
+    ]);
   }
 
   static pw.Widget _buildDCTotalsSection(
@@ -2366,18 +2367,16 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     pdf.addPage(
       pw.MultiPage(
         pageFormat: _getPageFormat(),
-        maxPages: 2,
+        maxPages: _maxPdfPages,
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
         build: (pw.Context context) => [
-          pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
               // Split columns with company header and DC details
               _buildJobSplitHeader(deliveryChallan, logoImage, font, fontBold),
 
               pw.SizedBox(height: 20),
 
               // Items table
-              _buildJobDCItemsTable(deliveryChallan, font, fontBold),
+              ..._buildJobDCItemsTable(deliveryChallan, font, fontBold),
 
               pw.SizedBox(height: 20),
 
@@ -2390,8 +2389,6 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
               if (deliveryChallan.note != null &&
                   deliveryChallan.note!.isNotEmpty)
                 _buildNotesSection(deliveryChallan.note!, font, fontBold),
-            ],
-          ),
         ],
       ),
     );
@@ -2531,14 +2528,9 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
     );
   }
 
-  static pw.Widget _buildJobDCItemsTable(
+  static List<pw.Widget> _buildJobDCItemsTable(
       DeliveryChallan deliveryChallan, pw.Font font, pw.Font fontBold) {
-    return pw.Container(
-      decoration: pw.BoxDecoration(
-        border: pw.Border.all(color: PdfColors.black, width: 1),
-      ),
-      child: pw.Column(
-        children: [
+    return _flowingTable([
           // Table header
           pw.Container(
             color: PdfColors.grey300,
@@ -2645,10 +2637,8 @@ Chettipalayam, Coimbatore, Tamil Nadu - 641201''',
                 ],
               ),
             );
-          }).toList(),
-        ],
-      ),
-    );
+          }),
+    ]);
   }
 
   static pw.Widget _buildJobDCTotalsSection(

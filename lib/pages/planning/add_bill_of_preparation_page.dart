@@ -35,6 +35,60 @@ class AddBillOfPreparationPage extends ConsumerStatefulWidget {
       _AddBillOfPreparationPageState();
 }
 
+/// Converts the board-sheet layout (row 1: CKT type quantities; header row:
+/// SCOPE | CATEGORY | SUB CATEGORY | CAT_NO | CAT_DESCRIPTION | <ckt types…> |
+/// TQ TOTAL | TF TOTAL; then one row per material) into the long layout the
+/// BOP upload reads: CKT Type, CKT Qty, Material Source, Material Code,
+/// Description, Material Qty. Returns null when [rows] isn't that layout.
+/// CKT types with no quantity and zero/blank material cells are skipped.
+List<List<dynamic>>? bopWideToLong(List<List<dynamic>> rows) {
+  String cell(List<dynamic> row, int i) => i < row.length
+      ? (row[i]?.toString() ?? '').replaceAll('﻿', '').trim()
+      : '';
+
+  final headerIdx = rows.indexWhere((r) {
+    final cells = [for (var i = 0; i < r.length; i++) cell(r, i).toLowerCase()];
+    return cells.contains('scope') && cells.contains('cat_no');
+  });
+  if (headerIdx < 1) return null;
+
+  final header = rows[headerIdx];
+  final names = [for (var i = 0; i < header.length; i++) cell(header, i)];
+  int col(String name) => names.indexWhere((n) => n.toLowerCase() == name);
+  final scopeCol = col('scope'), codeCol = col('cat_no');
+  final descCol = col('cat_description');
+  final firstCkt = (descCol == -1 ? codeCol : descCol) + 1;
+
+  final qtyRow = rows[headerIdx - 1];
+  final cktCols = <int>[];
+  for (var i = firstCkt; i < names.length; i++) {
+    final n = names[i].toLowerCase();
+    if (n.isEmpty || n == 'tq total' || n == 'tf total') continue;
+    if ((double.tryParse(cell(qtyRow, i)) ?? 0) > 0) cktCols.add(i);
+  }
+
+  final out = <List<dynamic>>[
+    ['CKT Type', 'CKT Qty', 'Material Source', 'Material Code', 'Description', 'Material Qty'],
+  ];
+  for (final row in rows.skip(headerIdx + 1)) {
+    final code = cell(row, codeCol);
+    if (code.isEmpty) continue;
+    for (final i in cktCols) {
+      final qty = double.tryParse(cell(row, i)) ?? 0;
+      if (qty <= 0) continue;
+      out.add([
+        names[i],
+        cell(qtyRow, i),
+        cell(row, scopeCol),
+        code,
+        descCol == -1 ? '' : cell(row, descCol),
+        cell(row, i),
+      ]);
+    }
+  }
+  return out;
+}
+
 class _BopCsvPreviewRow {
   final int rowNo;
   final String cktTypeName;
@@ -159,49 +213,59 @@ class _AddBillOfPreparationPageState
 
     if (widget.existingBop != null) {
       _selectedBoardNo = widget.existingBop!.jobNo;
-      // Convert existing BOP to new structure
-      _cktTypesWithMaterials = [];
-      for (final cktType in widget.existingBop!.cktTypes) {
-        // If cktTypeFilter is provided, only include that CKT type
-        if (widget.cktTypeFilter != null &&
-            cktType.name != widget.cktTypeFilter) {
-          continue;
-        }
-
-        final materialsForCktType = <MaterialAssignment>[];
-        for (final material in widget.existingBop!.materials) {
-          for (final materialCktType in material.cktTypes) {
-            if (materialCktType.cktTypeName == cktType.name) {
-              // Find the material item to get raw material info
-              final materialItem = materials.firstWhere(
-                (m) => m.partNo == material.materialCode,
-                orElse: () => MaterialItem(
-                    slNo: '',
-                    description: '',
-                    partNo: '',
-                    unit: '',
-                    category: '',
-                    subCategory: '',
-                    rawMaterial: ''),
-              );
-              materialsForCktType.add(MaterialAssignment(
-                materialCode: material.materialCode,
-                materialDescription: material.materialDescription,
-                materialRawMaterial: materialItem.rawMaterial,
-                materialQuantity: materialCktType.materialQuantity,
-                materialSource: material.materialSource,
-              ));
-            }
-          }
-        }
-        _cktTypesWithMaterials.add(CktTypeWithMaterials(
-          name: cktType.name,
-          quantity: cktType.quantity,
-          materials: materialsForCktType,
-        ));
-      }
+      // If cktTypeFilter is provided, only that CKT type is loaded for editing
+      _cktTypesWithMaterials = _cktTypesFromBop(
+        widget.existingBop!,
+        include: (name) =>
+            widget.cktTypeFilter == null || name == widget.cktTypeFilter,
+      );
       _finalValue = widget.existingBop!.finalValue;
     }
+  }
+
+  /// Converts a stored BOP into the page's per-CKT-type structure, keeping
+  /// only the CKT types [include] accepts.
+  List<CktTypeWithMaterials> _cktTypesFromBop(
+    BillOfPreparation bop, {
+    required bool Function(String cktTypeName) include,
+  }) {
+    final result = <CktTypeWithMaterials>[];
+    for (final cktType in bop.cktTypes) {
+      if (!include(cktType.name)) continue;
+
+      final materialsForCktType = <MaterialAssignment>[];
+      for (final material in bop.materials) {
+        for (final materialCktType in material.cktTypes) {
+          if (materialCktType.cktTypeName == cktType.name) {
+            // Find the material item to get raw material info
+            final materialItem = materials.firstWhere(
+              (m) => m.partNo == material.materialCode,
+              orElse: () => MaterialItem(
+                  slNo: '',
+                  description: '',
+                  partNo: '',
+                  unit: '',
+                  category: '',
+                  subCategory: '',
+                  rawMaterial: ''),
+            );
+            materialsForCktType.add(MaterialAssignment(
+              materialCode: material.materialCode,
+              materialDescription: material.materialDescription,
+              materialRawMaterial: materialItem.rawMaterial,
+              materialQuantity: materialCktType.materialQuantity,
+              materialSource: material.materialSource,
+            ));
+          }
+        }
+      }
+      result.add(CktTypeWithMaterials(
+        name: cktType.name,
+        quantity: cktType.quantity,
+        materials: materialsForCktType,
+      ));
+    }
+    return result;
   }
 
   @override
@@ -478,7 +542,10 @@ class _AddBillOfPreparationPageState
           return;
         }
       }
-      final rows = const CsvToListConverter().convert(input);
+      var rows = const CsvToListConverter().convert(input);
+      // A board sheet saved as CSV (SCOPE / CAT_NO layout) is converted to
+      // the long layout below; any other CSV is read as before.
+      rows = bopWideToLong(rows) ?? rows;
       if (rows.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1019,8 +1086,15 @@ class _AddBillOfPreparationPageState
   }
 
   void _calculateFinalValue() {
+    final total = _finalValueFor(_cktTypesWithMaterials);
+    setState(() {
+      _finalValue = total;
+    });
+  }
+
+  double _finalValueFor(List<CktTypeWithMaterials> cktTypes) {
     double total = 0.0;
-    for (final cktTypeWithMaterials in _cktTypesWithMaterials) {
+    for (final cktTypeWithMaterials in cktTypes) {
       for (final materialAssignment in cktTypeWithMaterials.materials) {
         // Calculate: material quantity * CKT type quantity
         total +=
@@ -1035,10 +1109,7 @@ class _AddBillOfPreparationPageState
           .getCustomerScopeGRValueForJob(_selectedBoardNo);
       total -= customerScopeGRValue;
     }
-
-    setState(() {
-      _finalValue = total;
-    });
+    return total;
   }
 
   void _addCktType() {
@@ -1065,14 +1136,39 @@ class _AddBillOfPreparationPageState
     });
   }
 
-  /// Creates/updates one CFI-BOP- PR holding all customer scope materials of
-  /// this BOP, so they show up in Customer Scope GR.
-  Future<void> _syncCustomerScopePr(BillOfPreparation bop) async {
-    final csMaterials =
-        bop.materials.where((m) => m.materialSource == 'customer_scope');
-    if (csMaterials.isEmpty) return;
+  /// Creates/updates the PRs generated from this BOP:
+  /// - CFI-BOP-…: customer scope materials, so they show up in Customer Scope GR.
+  /// - BOP-…: material master materials, so they can be put on a PO.
+  Future<void> _syncBopPrs(BillOfPreparation bop) async {
+    await _syncBopPr(
+      bop,
+      source: 'customer_scope',
+      prNo: 'CFI-BOP-${bop.jobNo}-${bop.createdDate}',
+      unitOf: (code) =>
+          customerScopeMaterials
+              .firstWhereOrNull((c) => c.partNo == code)
+              ?.unit ??
+          '',
+    );
+    await _syncBopPr(
+      bop,
+      source: 'material_master',
+      prNo: 'BOP-${bop.jobNo}-${bop.createdDate}',
+      unitOf: (code) =>
+          materials.firstWhereOrNull((m) => m.partNo == code)?.unit ?? '',
+    );
+  }
 
-    final prNo = 'CFI-BOP-${bop.jobNo}-${bop.createdDate}';
+  Future<void> _syncBopPr(
+    BillOfPreparation bop, {
+    required String source,
+    required String prNo,
+    required String Function(String materialCode) unitOf,
+  }) async {
+    final sourceMaterials =
+        bop.materials.where((m) => m.materialSource == source);
+    if (sourceMaterials.isEmpty) return;
+
     final prNotifier = ref.read(purchaseRequestListProvider.notifier);
     final existing = ref
         .read(purchaseRequestListProvider)
@@ -1081,13 +1177,11 @@ class _AddBillOfPreparationPageState
         .read(saleOrderProvider)
         .firstWhereOrNull((o) => o.jobNo == bop.jobNo);
 
-    final items = csMaterials.map((m) {
+    final items = sourceMaterials.map((m) {
+      // Total across all circuit types on this board.
       final qty = m.cktTypes.fold<double>(
           0, (sum, c) => sum + c.cktTypeQuantity * c.materialQuantity);
-      final unit = customerScopeMaterials
-              .firstWhereOrNull((c) => c.partNo == m.materialCode)
-              ?.unit ??
-          '';
+      final unit = unitOf(m.materialCode);
       // Keep ordered/received progress when the BOP is edited
       final old =
           existing?.items.firstWhereOrNull((i) => i.materialCode == m.materialCode);
@@ -1172,8 +1266,21 @@ class _AddBillOfPreparationPageState
         }
       }
 
+      // Editing a single CKT type: keep every other CKT type (and its
+      // materials) from the stored BOP so the save doesn't wipe them.
+      final filter = widget.cktTypeFilter;
+      final allCktTypes = widget.existingBop != null && filter != null
+          ? [
+              ..._cktTypesFromBop(widget.existingBop!,
+                  include: (name) =>
+                      name != filter &&
+                      !_cktTypesWithMaterials.any((c) => c.name == name)),
+              ..._cktTypesWithMaterials,
+            ]
+          : _cktTypesWithMaterials;
+
       // Convert new structure back to BOP format
-      final cktTypes = _cktTypesWithMaterials
+      final cktTypes = allCktTypes
           .map((cktTypeWithMaterials) => CktType(
                 name: cktTypeWithMaterials.name,
                 quantity: cktTypeWithMaterials.quantity,
@@ -1184,7 +1291,7 @@ class _AddBillOfPreparationPageState
       final materials = <BopMaterial>[];
       final materialMap = <String, BopMaterial>{};
 
-      for (final cktTypeWithMaterials in _cktTypesWithMaterials) {
+      for (final cktTypeWithMaterials in allCktTypes) {
         for (final materialAssignment in cktTypeWithMaterials.materials) {
           if (!materialMap.containsKey(materialAssignment.materialCode)) {
             materialMap[materialAssignment.materialCode] = BopMaterial(
@@ -1216,17 +1323,34 @@ class _AddBillOfPreparationPageState
         createdDate: createdDate,
         cktTypes: cktTypes,
         materials: materialsList,
-        finalValue: _finalValue,
+        // A single-CKT-type edit only shows part of the BOP; total the whole.
+        finalValue: identical(allCktTypes, _cktTypesWithMaterials)
+            ? _finalValue
+            : _finalValueFor(allCktTypes),
       );
 
+      // A PO may have been placed while this page was open.
+      final lockReason = widget.existingBop == null
+          ? null
+          : bopLockReason(ref, widget.existingBop!);
+      if (lockReason != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(lockReason),
+          backgroundColor: Colors.red,
+        ));
+        return;
+      }
+
       try {
-        if (widget.existingBop != null && widget.index != null) {
-          await notifier.updateBillOfPreparation(widget.index!, bop, ref);
+        // Existing BOP is always an update (the per-CKT-type edit opens it
+        // without an index); add() would duplicate it in the list.
+        if (widget.existingBop != null) {
+          await notifier.updateBillOfPreparation(widget.index ?? -1, bop, ref);
         } else {
           await notifier.addBillOfPreparation(bop, ref);
         }
 
-        await _syncCustomerScopePr(bop);
+        await _syncBopPrs(bop);
 
         if (mounted) {
           Navigator.pop(context);
@@ -1252,6 +1376,9 @@ class _AddBillOfPreparationPageState
     // Get unique job numbers from sale orders
     final jobNumbers = saleOrders
         .where((so) => so.jobNo.isNotEmpty)
+        // Closed jobs (final DC done) can't get a new BOP.
+        .where((so) =>
+            widget.existingBop != null || so.jobStatus != closedJobStatus)
         .map((so) => so.jobNo)
         .toSet()
         .toList()

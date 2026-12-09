@@ -11,6 +11,7 @@ import '../../provider/job_order_request_provider.dart';
 import '../../provider/purchase_request_provider.dart';
 import '../../provider/sale_order_provider.dart';
 import '../../provider/stock_maintenance_provider.dart';
+import '../../provider/material_provider.dart';
 
 class StockTransferHomePage extends ConsumerStatefulWidget {
   const StockTransferHomePage({super.key});
@@ -24,6 +25,78 @@ class _StockTransferHomePageState extends ConsumerState<StockTransferHomePage> {
   String? _selectedMaterialCode;
   final TextEditingController _materialSearchController =
       TextEditingController();
+  String _generalStockSearch = '';
+
+  /// Every material master item with its General stock, filtered by search.
+  Widget _buildGeneralStockTable() {
+    final materials = ref.watch(materialListProvider);
+    final notifier = ref.read(stockMaintenanceProvider.notifier);
+    final stockByCode = {
+      for (final s in ref.watch(stockMaintenanceProvider))
+        s.materialCode.trim(): s,
+    };
+    final q = _generalStockSearch.trim().toLowerCase();
+    final rows = materials
+        .where((m) =>
+            q.isEmpty ||
+            m.partNo.toLowerCase().contains(q) ||
+            m.description.toLowerCase().contains(q))
+        .toList()
+      ..sort((a, b) => a.partNo.compareTo(b.partNo));
+
+    const bold = TextStyle(fontWeight: FontWeight.bold);
+    Widget line(String code, String desc, String qty, {TextStyle? style}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+          child: Row(
+            children: [
+              Expanded(flex: 2, child: Text(code, style: style)),
+              Expanded(flex: 5, child: Text(desc, style: style)),
+              Expanded(
+                flex: 2,
+                child: Text(qty, style: style, textAlign: TextAlign.right),
+              ),
+            ],
+          ),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('General Stock by Material',
+            style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 8),
+        TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Search by part number or description',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onChanged: (value) => setState(() => _generalStockSearch = value),
+        ),
+        const SizedBox(height: 8),
+        line('Part No', 'Material Description', 'General Stock', style: bold),
+        const Divider(height: 1),
+        Expanded(
+          child: rows.isEmpty
+              ? const Center(child: Text('No matching materials.'))
+              : ListView.separated(
+                  itemCount: rows.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final m = rows[i];
+                    final stock = stockByCode[m.partNo.trim()];
+                    final general =
+                        stock == null ? 0.0 : notifier.generalAvailableFor(stock);
+                    return line(m.partNo, m.description,
+                        '${general.toStringAsFixed(2)} ${m.unit}');
+                  },
+                ),
+        ),
+      ],
+    );
+  }
 
   @override
   void dispose() {
@@ -179,6 +252,8 @@ class _StockTransferHomePageState extends ConsumerState<StockTransferHomePage> {
                 child: const Text('Open Transfer'),
               ),
             ),
+            const SizedBox(height: 24),
+            Expanded(child: _buildGeneralStockTable()),
           ],
         ),
       ),
@@ -392,11 +467,13 @@ class _StockTransferPageState extends ConsumerState<StockTransferPage> {
       saleOrders: saleOrders,
       allStocks: allStocks,
     );
+    // A closed job (final DC done) can't receive stock.
+    final closed = closedJobNumbers(saleOrders);
     final toOptions = <String>{
       'General',
       ...knownBoards,
       ...availabilityByJob.keys
-    }.where((j) => j != _fromJobNo).toList()
+    }.where((j) => j != _fromJobNo && !closed.contains(j)).toList()
       ..sort((a, b) {
         if (a == 'General') return -1;
         if (b == 'General') return 1;

@@ -23,58 +23,42 @@ class CustomerScopeStockMaintenancePageState
   PlutoGridStateManager? stateManager;
 
   // Search functionality
-  String _searchMode = 'all'; // 'all', 'part', 'customer'
-  String _searchQuery = '';
-  List<String> _availablePartNumbers = [];
-  List<String> _availableCustomers = [];
-  List<CustomerScopeStockMaintenance> _filteredStocks = [];
+  String _searchMode = 'all'; // 'all', 'part', 'description', 'customer'
+  final TextEditingController _searchController = TextEditingController();
+  String get _searchQuery => _searchController.text.trim();
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initializeSearchData();
-    });
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
-  void _initializeSearchData() {
-    final stocks = ref.read(customerScopeStockMaintenanceProvider);
-    _availablePartNumbers = stocks.map((s) => s.materialCode).toSet().toList()
-      ..sort();
-    _availableCustomers = stocks.map((s) => s.customerName).toSet().toList()
-      ..sort();
-    _filteredStocks = stocks;
-  }
-
-  void _performSearch(String query) {
-    setState(() {
-      _searchQuery = query;
-      final allStocks = ref.read(customerScopeStockMaintenanceProvider);
-
-      if (_searchMode == 'all' || query.isEmpty) {
-        _filteredStocks = allStocks;
-      } else if (_searchMode == 'part') {
-        // Search by part number
-        _filteredStocks = allStocks
-            .where((stock) =>
-                stock.materialCode
-                    .toLowerCase()
-                    .contains(query.toLowerCase()) ||
-                stock.materialDescription
-                    .toLowerCase()
-                    .contains(query.toLowerCase()))
-            .toList();
-      } else if (_searchMode == 'customer') {
-        // Search by customer
-        _filteredStocks = allStocks
-            .where((stock) =>
-                stock.customerName.toLowerCase().contains(query.toLowerCase()))
-            .toList();
+  List<CustomerScopeStockMaintenance> _applySearch(
+      List<CustomerScopeStockMaintenance> allStocks) {
+    final query = _searchQuery.toLowerCase();
+    if (_searchMode == 'all' || query.isEmpty) return allStocks;
+    return allStocks.where((s) {
+      switch (_searchMode) {
+        case 'part':
+          return s.materialCode.toLowerCase().contains(query);
+        case 'description':
+          return s.materialDescription.toLowerCase().contains(query);
+        case 'customer':
+          return s.customerName.toLowerCase().contains(query);
+        default:
+          return true;
       }
-    });
+    }).toList();
   }
 
-  Widget _buildSearchBar() {
+  Widget _buildSearchBar(int resultCount) {
+    const modes = ['all', 'part', 'description', 'customer'];
+    const hints = {
+      'part': 'Type part number',
+      'description': 'Type description',
+      'customer': 'Type customer name',
+    };
+
     return Container(
       padding: const EdgeInsets.all(16),
       color: Colors.grey[900],
@@ -89,16 +73,11 @@ class CustomerScopeStockMaintenancePageState
                       color: Colors.white, fontWeight: FontWeight.bold)),
               const SizedBox(width: 16),
               ToggleButtons(
-                isSelected: [
-                  _searchMode == 'all',
-                  _searchMode == 'part',
-                  _searchMode == 'customer'
-                ],
+                isSelected: modes.map((m) => _searchMode == m).toList(),
                 onPressed: (index) {
                   setState(() {
-                    _searchMode = ['all', 'part', 'customer'][index];
-                    _searchQuery = '';
-                    _performSearch('');
+                    _searchMode = modes[index];
+                    _searchController.clear();
                   });
                 },
                 children: const [
@@ -108,6 +87,9 @@ class CustomerScopeStockMaintenancePageState
                   Padding(
                       padding: EdgeInsets.symmetric(horizontal: 16),
                       child: Text('Part Number')),
+                  Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: Text('Description')),
                   Padding(
                       padding: EdgeInsets.symmetric(horizontal: 16),
                       child: Text('Customer')),
@@ -123,70 +105,32 @@ class CustomerScopeStockMaintenancePageState
           const SizedBox(height: 16),
           // Search input
           if (_searchMode != 'all') ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Autocomplete<String>(
-                    optionsBuilder: (TextEditingValue textEditingValue) {
-                      if (textEditingValue.text.isEmpty) {
-                        return _searchMode == 'part'
-                            ? _availablePartNumbers
-                            : _availableCustomers;
-                      }
-                      final options = _searchMode == 'part'
-                          ? _availablePartNumbers
-                          : _availableCustomers;
-                      return options.where((option) => option
-                          .toLowerCase()
-                          .contains(textEditingValue.text.toLowerCase()));
-                    },
-                    onSelected: (String selection) {
-                      _performSearch(selection);
-                    },
-                    fieldViewBuilder: (context, textEditingController,
-                        focusNode, onFieldSubmitted) {
-                      return TextField(
-                        controller: textEditingController,
-                        focusNode: focusNode,
-                        decoration: InputDecoration(
-                          labelText: _searchMode == 'part'
-                              ? 'Search Part Number'
-                              : 'Search Customer',
-                          hintText: _searchMode == 'part'
-                              ? 'Enter part number or description'
-                              : 'Enter customer name',
-                          border: const OutlineInputBorder(),
-                          filled: true,
-                          fillColor: Colors.grey[800],
-                          labelStyle: const TextStyle(color: Colors.white),
-                          hintStyle: const TextStyle(color: Colors.grey),
-                        ),
-                        style: const TextStyle(color: Colors.white),
-                        onChanged: (value) {
-                          _performSearch(value);
-                        },
-                      );
-                    },
-                  ),
-                ),
-                if (_searchQuery.isNotEmpty) ...[
-                  const SizedBox(width: 8),
-                  IconButton(
-                    icon: const Icon(Icons.clear, color: Colors.white),
-                    onPressed: () {
-                      _performSearch('');
-                    },
-                    tooltip: 'Clear search',
-                  ),
-                ],
-              ],
+            TextField(
+              controller: _searchController,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: hints[_searchMode],
+                hintStyle: const TextStyle(color: Colors.grey),
+                prefixIcon: const Icon(Icons.search, color: Colors.white70),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear, color: Colors.white),
+                        onPressed: () => setState(_searchController.clear),
+                        tooltip: 'Clear search',
+                      ),
+                border: const OutlineInputBorder(),
+                filled: true,
+                fillColor: Colors.grey[800],
+              ),
+              onChanged: (_) => setState(() {}),
             ),
           ],
           // Results summary
           if (_searchMode != 'all' && _searchQuery.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              'Found ${_filteredStocks.length} result${_filteredStocks.length != 1 ? 's' : ''} for "${_searchQuery}"',
+              'Found $resultCount result${resultCount != 1 ? 's' : ''} for "$_searchQuery"',
               style: const TextStyle(color: Colors.white70, fontSize: 14),
             ),
           ],
@@ -809,15 +753,15 @@ class CustomerScopeStockMaintenancePageState
 
   @override
   Widget build(BuildContext context) {
-    // Use filtered stocks for display
-    final displayStocks = _searchMode == 'all'
-        ? ref.watch(customerScopeStockMaintenanceProvider)
-        : _filteredStocks;
-
-    // Update filtered stocks when provider changes
-    if (_searchMode == 'all') {
-      _filteredStocks = displayStocks;
-    }
+    // Filter the live provider data on every build so results never go stale.
+    final displayStocks =
+        _applySearch(ref.watch(customerScopeStockMaintenanceProvider));
+    final rows = _buildRows(displayStocks);
+    // PlutoGrid ignores new rows unless its key changes, so key it on the
+    // visible content.
+    final gridKey = Object.hashAll(rows.expand((r) => r.cells.entries
+        .where((e) => e.key != 'actions')
+        .map((e) => e.value.value)));
 
     return Scaffold(
       appBar: AppBar(
@@ -831,22 +775,19 @@ class CustomerScopeStockMaintenancePageState
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () {
-              setState(() {
-                _initializeSearchData();
-              });
-            },
+            onPressed: () => setState(() {}),
             tooltip: 'Refresh',
           ),
         ],
       ),
       body: Column(
         children: [
-          _buildSearchBar(),
+          _buildSearchBar(displayStocks.length),
           Expanded(
             child: PlutoGrid(
+              key: ValueKey(gridKey),
               columns: _getColumns(),
-              rows: _buildRows(displayStocks),
+              rows: rows,
               onLoaded: (event) => stateManager = event.stateManager,
               configuration: PlutoGridConfigurations.darkMode(),
             ),

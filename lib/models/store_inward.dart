@@ -55,6 +55,9 @@ class StoreInward extends HiveObject {
   @HiveField(14, defaultValue: '')
   String customerName;
 
+  @HiveField(15, defaultValue: '')
+  String supplierDcNo; // DC number on the supplier's delivery paperwork
+
   String get status => _status ?? 'Pending';
 
   set status(String value) {
@@ -178,6 +181,7 @@ class StoreInward extends HiveObject {
     this.isCustomerScope = false,
     this.customerId = '',
     this.customerName = '',
+    this.supplierDcNo = '',
   }) {
     _status = status;
   }

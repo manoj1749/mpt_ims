@@ -22,6 +22,7 @@ import '../../models/pr_item.dart';
 import '../../services/pdf_service.dart';
 import '../../widgets/pluto_grid_configuration.dart';
 import 'add_purchase_request_page.dart';
+import '../purchase/add_purchase_order_page.dart';
 import 'package:dropdown_button2/dropdown_button2.dart';
 
 class PurchaseRequestListPage extends ConsumerStatefulWidget {
@@ -1214,41 +1215,8 @@ class _PurchaseRequestListPageState
     List<PurchaseOrder> purchaseOrders,
     List<StoreInward> storeInwards,
   ) {
-    // Get BOP materials and convert them to PurchaseRequest-like objects
-    final bops = ref.read(billOfPreparationProvider);
-    final bopPurchaseRequests = <PurchaseRequest>[];
-    
-    for (final bop in bops) {
-      for (final mat in bop.materials) {
-        if (mat.materialSource == 'material_master') {
-          // Create a PurchaseRequest-like object for BOP materials
-          final finalQty = mat.cktTypes.isNotEmpty ? mat.cktTypes.first.materialQuantity : 0.0;
-          final bopRequest = PurchaseRequest(
-            prNo: 'BOP-${bop.jobNo}-${mat.materialCode}',
-            date: DateTime.now().toIso8601String().split('T')[0],
-            requiredBy: 'BOP System',
-            jobNo: bop.jobNo,
-            status: 'Pending',
-            items: [
-              PRItem(
-                materialCode: mat.materialCode,
-                materialDescription: mat.materialDescription,
-                quantity: finalQty.toString(),
-                unit: _getMaterialUnit(mat.materialCode),
-                prNo: 'BOP-${bop.jobNo}-${mat.materialCode}',
-              ),
-            ],
-          );
-          bopPurchaseRequests.add(bopRequest);
-        }
-      }
-    }
-    
-    // Combine regular requests with BOP requests
-    final allRequests = [...requests, ...bopPurchaseRequests];
-    
-    // Apply status and date filters
-    var filteredRequests = allRequests.where((pr) {
+    // BOP materials arrive as real saved BOP-… PRs (created when a BOP is saved).
+    var filteredRequests = requests.where((pr) {
       // Exclude CFI PRs - they should only show in Customer Free Issue List
       if (pr.prNo.startsWith('CFI')) return false;
       
@@ -1750,18 +1718,6 @@ class _PurchaseRequestListPageState
     return bopItems.isNotEmpty && _selectedBopItems.length == bopItems.length;
   }
 
-  int _getBopMaterialCount() {
-    final bops = ref.read(billOfPreparationProvider);
-    return bops.fold<int>(0, (sum, bop) => 
-      sum + bop.materials.where((mat) => mat.materialSource == 'material_master').length);
-  }
-
-  String _getMaterialUnit(String materialCode) {
-    final materials = ref.read(materialListProvider);
-    final material = materials.where((m) => m.partNo == materialCode).firstOrNull;
-    return material?.unit ?? 'PCS'; // Default to PCS if not found
-  }
-
   String _getMaterialCategory(String materialCode) {
     final materials = ref.read(materialListProvider);
     final material = materials.where((m) => m.partNo == materialCode).firstOrNull;
@@ -1827,6 +1783,26 @@ class _PurchaseRequestListPageState
         enableEditingMode: false,
       ),
       PlutoColumn(
+        title: 'Ordered Qty',
+        field: 'orderedQty',
+        type: PlutoColumnType.number(),
+        width: 110,
+        backgroundColor: const Color(0xFF2D2D2D),
+        titleTextAlign: PlutoColumnTextAlign.center,
+        textAlign: PlutoColumnTextAlign.center,
+        enableEditingMode: false,
+      ),
+      PlutoColumn(
+        title: 'PO Status',
+        field: 'poStatus',
+        type: PlutoColumnType.text(),
+        width: 130,
+        backgroundColor: const Color(0xFF2D2D2D),
+        titleTextAlign: PlutoColumnTextAlign.center,
+        textAlign: PlutoColumnTextAlign.center,
+        enableEditingMode: false,
+      ),
+      PlutoColumn(
         title: 'Source',
         field: 'source',
         type: PlutoColumnType.text(),
@@ -1842,14 +1818,34 @@ class _PurchaseRequestListPageState
   List<PlutoRow> _getBopRows(List<Map<String, dynamic>> bopItems) {
     final rows = <PlutoRow>[];
     int serialNo = 1;
-    
+    final requests = ref.read(purchaseRequestListProvider);
+
     for (final item in bopItems) {
       final jobNo = item['jobNo'] as String;
       final materialCode = item['materialCode'] as String;
       final materialDescription = item['materialDescription'] as String;
       final bop = item['bop'] as BillOfPreparation;
       final mat = item['mat'] as BopMaterial;
-      final finalQty = mat.cktTypes.isNotEmpty ? mat.cktTypes.first.materialQuantity : 0.0;
+      // Total across all circuit types (same as the BOP-… PR quantity).
+      final finalQty = mat.cktTypes.fold<double>(
+          0, (sum, c) => sum + c.cktTypeQuantity * c.materialQuantity);
+
+      // Ordered so far, from this BOP's generated BOP-… PR.
+      final prItem = requests
+          .firstWhereOrNull(
+              (pr) => pr.prNo == 'BOP-${bop.jobNo}-${bop.createdDate}')
+          ?.items
+          .firstWhereOrNull((i) => i.materialCode == materialCode);
+      final orderedQty = prItem?.orderedQuantities.values
+              .fold<double>(0, (sum, q) => sum + q) ??
+          0.0;
+      final poStatus = prItem == null
+          ? 'No PR (re-save BOP)'
+          : orderedQty <= 0
+              ? 'Not ordered'
+              : orderedQty + 0.0001 < finalQty
+                  ? 'Partially ordered'
+                  : 'Ordered';
 
       rows.add(
         PlutoRow(
@@ -1859,6 +1855,8 @@ class _PurchaseRequestListPageState
             'materialCode': PlutoCell(value: materialCode),
             'materialDescription': PlutoCell(value: materialDescription),
             'finalQty': PlutoCell(value: finalQty),
+            'orderedQty': PlutoCell(value: orderedQty),
+            'poStatus': PlutoCell(value: poStatus),
             'source': PlutoCell(value: 'Material Master'),
           },
         ),
@@ -2069,6 +2067,26 @@ class _PurchaseRequestListPageState
     }
     
     return totalItems > 0 && _selectedPrItems.length == totalItems;
+  }
+
+  /// Opens PO creation with the ticked PR lines pre-selected (once a supplier
+  /// with rates for them is picked).
+  void _createPoForSelectedPrItems() async {
+    final lines = <(String, String)>[
+      for (final pr in ref.read(purchaseRequestListProvider))
+        for (final item in pr.items)
+          if (_selectedPrItems.contains('${pr.prNo}_${item.materialCode}'))
+            (pr.prNo, item.materialCode),
+    ];
+    if (lines.isEmpty) return;
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddPurchaseOrderPage(initialPrLines: lines),
+      ),
+    );
+    if (mounted) setState(() => _selectedPrItems.clear());
   }
 
   void _deleteSelectedPrItems() async {
@@ -2311,7 +2329,7 @@ class _PurchaseRequestListPageState
                       Row(
                         children: [
                           Text(
-                            '${requests.where((pr) => !pr.prNo.startsWith('CFI')).length + _getBopMaterialCount()} Purchase Requests',
+                            '${requests.where((pr) => !pr.prNo.startsWith('CFI')).length} Purchase Requests',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const Spacer(),
@@ -2342,6 +2360,13 @@ class _PurchaseRequestListPageState
                                 ),
                                 if (_selectedPrItems.isNotEmpty) ...[
                                   const SizedBox(width: 16),
+                                  ElevatedButton.icon(
+                                    onPressed: _createPoForSelectedPrItems,
+                                    icon: const Icon(Icons.shopping_cart_checkout, size: 16),
+                                    label: const Text('Create PO for Selected'),
+                                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green[700]),
+                                  ),
+                                  const SizedBox(width: 8),
                                   ElevatedButton.icon(
                                     onPressed: _deleteSelectedPrItems,
                                     icon: const Icon(Icons.delete, size: 16),

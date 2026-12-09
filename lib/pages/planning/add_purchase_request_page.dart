@@ -845,7 +845,12 @@ class _AddPurchaseRequestPageState
   @override
   Widget build(BuildContext context) {
     final materials = ref.watch(materialListProvider);
-    final saleOrders = ref.watch(saleOrderProvider);
+    // Closed jobs (final DC done) can't take new PRs; an edited PR keeps its own.
+    final saleOrders = ref
+        .watch(saleOrderProvider)
+        .where((o) =>
+            widget.existingRequest != null || o.jobStatus != closedJobStatus)
+        .toList();
 
     return Scaffold(
       appBar: AppBar(

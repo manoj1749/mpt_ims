@@ -153,6 +153,24 @@ class CustomerScopeStockMaintenance extends HiveObject {
     currentStock -= quantity;
     _updateTotalStockValue();
   }
+
+  /// Reverses [issueStockForJob] for [issueNo]; returns the quantity restored.
+  double restoreIssue(String jobNo, String issueNo) {
+    double restored = 0.0;
+    for (final grn in grnDetails.values) {
+      final qty = grn.issuedQuantities.remove(issueNo) ?? 0.0;
+      grn.issuedQuantity -= qty;
+      restored += qty;
+    }
+    final job = jobDetails[jobNo];
+    if (job != null) {
+      job.consumedQuantity =
+          (job.consumedQuantity - restored).clamp(0.0, double.infinity);
+    }
+    currentStock += restored;
+    _updateTotalStockValue();
+    return restored;
+  }
 }
 
 @HiveType(typeId: 37)
